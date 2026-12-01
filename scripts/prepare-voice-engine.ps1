@@ -9,7 +9,13 @@ try {
     $source = 'https://github.com/espeak-ng/espeak-ng/releases/download/1.52.0/espeak-ng.msi'
     $hash = '7F673C709EA5DD579D3B5EBB98688CC575328A6AB7438D2BC405B88CEDAEAFB9'
     Invoke-WebRequest -UseBasicParsing -Uri $source -OutFile $msi
-    if ((Get-FileHash -LiteralPath $msi -Algorithm SHA256).Hash -ne $hash) {
+    $sha256 = [Security.Cryptography.SHA256]::Create()
+    try {
+        $actualHash = [BitConverter]::ToString($sha256.ComputeHash([IO.File]::ReadAllBytes($msi))).Replace('-', '')
+    } finally {
+        $sha256.Dispose()
+    }
+    if ($actualHash -ne $hash) {
         throw 'El instalador de voz no coincide con la suma SHA-256 publicada.'
     }
 
