@@ -83,10 +83,11 @@ export async function tiktokDirect(config, ctx) {
     ctx.signal.addEventListener('abort', onAbort, { once: true });
     connection.once(lib.ControlEvent.WEBSOCKET_CONNECTED, () => { connected = true; });
     connection.on(lib.WebcastEvent.CHAT, data => {
-      const author = data.user?.nickname || data.nickname || data.user?.uniqueId || data.uniqueId;
+      const author = data.user?.nickname || data.user?.displayId || data.nickname || data.user?.uniqueId || data.uniqueId;
+      const comment = data.content || data.comment;
       const upstreamId = [data.common?.msgId, data.msgId]
         .find(value => value != null && !['', '0'].includes(String(value)));
-      const accepted = ctx.message(author, data.comment, upstreamId, undefined, { historical: !connected });
+      const accepted = ctx.message(author, comment, upstreamId, undefined, { historical: !connected });
       if (accepted && connected && !receivedLiveComment) {
         receivedLiveComment = true;
         clearTimeout(waitForComment);
