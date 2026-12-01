@@ -45,7 +45,7 @@
           <select id="voice"><option value="">Automática · voz del sistema</option></select>
           <div class="rate-label"><label for="rate">Velocidad</label><output id="rate-value" for="rate">1×</output></div>
           <input type="range" id="rate" min="0.7" max="1.5" step="0.1" value="1">
-          <label class="check"><input type="checkbox" id="read-author" checked> Leer también el nombre</label>
+          <label class="check"><input type="checkbox" id="read-author" checked> Leer el nombre antes del comentario</label>
           <button type="button" class="secondary wide" id="test-voice">Probar voz</button>
         </section>
       </aside>
@@ -59,7 +59,13 @@
           <div class="empty" id="empty"><span class="empty-icon" aria-hidden="true">···</span><strong>Esperando comentarios</strong><p>Conecta una plataforma o simula el chat para probar la lectura.</p></div>
           <ol id="messages" aria-label="Comentarios recibidos"></ol>
         </div>
-        <div class="feed-footer"><span id="voice-status" role="status">Voz desactivada</span><button type="button" class="quiet" id="skip">Saltar lectura</button></div>
+        <div class="feed-footer">
+          <span id="voice-status" role="status">Voz desactivada</span>
+          <div class="feed-actions">
+            <button type="button" class="quiet" id="skip">Saltar</button>
+            <button type="button" class="secondary" id="stop-reading">Parar lectura</button>
+          </div>
+        </div>
       </section>
     </div>
   </main>

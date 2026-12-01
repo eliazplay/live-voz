@@ -1,6 +1,6 @@
 # Live Voz
 
-Live Voz reúne los chats de TikTok LIVE, YouTube, Twitch y Kick en un panel local. Presiona **Activar voz** para que lea los comentarios nuevos o **Leer** para escuchar un mensaje concreto. El panel tiene una cola de hasta ocho mensajes pendientes, un selector de voz, un control de velocidad y una opción para omitir el nombre del usuario. Si la cola se llena, se descarta la lectura pendiente más antigua y el comentario sigue visible en el panel.
+Live Voz reúne los chats de TikTok LIVE, YouTube, Twitch y Kick en un panel local. Presiona **Activar voz** para que lea los comentarios nuevos o **Leer** para escuchar un mensaje concreto. El panel tiene una cola de hasta ocho mensajes pendientes, un selector de voz, un control de velocidad y una opción para omitir el nombre del usuario. La voz omite los emojis. **Parar lectura** corta el audio, limpia la cola y apaga la lectura automática. Si la cola se llena, se descarta la lectura pendiente más antigua y el comentario sigue visible en el panel.
 
 ## Iniciar
 
@@ -12,7 +12,7 @@ Para ejecutar la app desde el código fuente, instala Node.js 22.12 o superior y
 
 ## Enviar la voz a OBS y TikTok LIVE Studio en Windows
 
-En Live Voz, selecciona **Salida de voz → Audio para OBS y TikTok LIVE Studio**. Este modo genera cada lectura con las voces instaladas en Windows y la reproduce como audio de Live Voz. En **Idioma de la voz**, elige **Español latinoamericano** o **Español de España**. Para español latinoamericano, Live Voz prefiere una voz de México y luego otras voces regionales instaladas. Si falta una voz del idioma seleccionado, usa una voz disponible y muestra su idioma. Puedes agregar voces de texto a voz desde la configuración de Windows.
+En Live Voz, selecciona **Salida de voz → Audio para OBS y TikTok LIVE Studio**. Este modo genera cada lectura con las voces instaladas en Windows y la reproduce como audio de Live Voz. En **Idioma de la voz**, elige **Español latinoamericano** o **Español de España**. Para español latinoamericano, Live Voz prefiere una voz de México y luego otras voces regionales instaladas. Si falta una voz del idioma seleccionado, usa una voz disponible y muestra su idioma. El selector también ofrece diez voces latinoamericanas sintéticas que funcionan sin conexión. Puedes escuchar cada opción con **Probar voz**. Para voces adicionales de Windows, instala el paquete de texto a voz en la configuración del sistema.
 
 ### Enviar solo la voz a ambos programas
 
@@ -28,7 +28,7 @@ Si solo usas **OBS**, también puedes usar **Captura de audio de aplicación** y
 
 ### TikTok LIVE
 
-Inicia un LIVE público, selecciona **Conectar** junto a TikTok y escribe tu @usuario. La lectura usa la conexión anónima del [conector comunitario](https://github.com/zerodytrash/TikTok-Live-Connector), sujeta a sus límites de conexión. El estado **Recibiendo comentarios** aparece cuando llega el primer comentario nuevo. Si TikTok envía comentarios anteriores al conectar, se muestran con la etiqueta **Anterior** y puedes leerlos manualmente.
+Inicia un LIVE público, selecciona **Conectar** junto a TikTok y pega el enlace del LIVE o escribe tu @usuario. La lectura usa la conexión anónima del [conector comunitario](https://github.com/zerodytrash/TikTok-Live-Connector), sujeta a sus límites de conexión. El estado **Recibiendo comentarios** aparece cuando llega el primer comentario nuevo. Si TikTok envía comentarios anteriores al conectar, se muestran con la etiqueta **Anterior** y puedes leerlos manualmente.
 
 ### YouTube
 
@@ -36,7 +36,7 @@ Activa [YouTube Data API v3](https://console.cloud.google.com/apis/library/youtu
 
 ### Twitch
 
-Registra una aplicación de tipo **Public** en [la consola de Twitch](https://dev.twitch.tv/console/apps). Puedes indicar `http://localhost` como URL de redirección al crearla. Copia el **Client ID** al panel. Deja **Canal** vacío si quieres leer tu propio chat. Presiona **Conectar** y abre **Autorizar en Twitch**. Se solicita únicamente permiso de lectura de chat. [Autorización de Twitch](https://dev.twitch.tv/docs/authentication/getting-tokens-oauth/#device-code-grant-flow)
+Pega el enlace del canal, por ejemplo, `https://www.twitch.tv/canal`. Live Voz se conecta al chat público como invitado. El acceso de invitado depende de Twitch.
 
 ### Kick
 

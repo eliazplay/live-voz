@@ -89,15 +89,22 @@ async function start() {
         if (document.querySelector('#audio-mode').value !== 'windows') return 'salida de Windows ausente';
         if (document.querySelector('#voice-locale').value !== 'es-419') return 'preferencia latinoamericana ausente';
         if (!document.querySelector('#voice-locale option[value="es-ES"]')) return 'opción de español de España ausente';
-        const response = await fetch('/api/voice', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ text: 'Prueba de Live Voz para Windows.', speed: 1, locale: 'es-419' })
-        });
-        if (!response.ok) return 'HTTP ' + response.status + ' ' + await response.text();
-        if (!response.headers.get('Content-Language')) return 'idioma efectivo sin identificar';
-        const bytes = new Uint8Array(await response.arrayBuffer());
-        return bytes.length > 44 && String.fromCharCode(...bytes.slice(8, 12)) === 'WAVE' ? '' : 'audio WAV inválido';
+        const catalog = await (await fetch('/api/voices')).json();
+        if (catalog.integrated?.length !== 10) return 'faltan voces latinoamericanas integradas';
+        const digests = new Set();
+        for (const voice of [{ id: '' }, ...catalog.integrated]) {
+          const response = await fetch('/api/voice', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ text: 'María dice: Hola desde Live Voz.', speed: 1, locale: 'es-419', voice: voice.id })
+          });
+          if (!response.ok) return voice.id + ' HTTP ' + response.status + ' ' + await response.text();
+          if (!response.headers.get('Content-Language')) return 'idioma efectivo sin identificar';
+          const bytes = new Uint8Array(await response.arrayBuffer());
+          if (bytes.length <= 44 || String.fromCharCode(...bytes.slice(8, 12)) !== 'WAVE') return 'audio WAV inválido';
+          if (voice.id) digests.add(Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))).join(','));
+        }
+        return digests.size === 10 ? '' : 'las variantes integradas no son distintas';
       })()
     `);
     if (voiceIssue) throw new Error(`La ventana no pudo generar la voz de Windows. ${voiceIssue}`);

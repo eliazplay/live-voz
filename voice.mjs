@@ -1,4 +1,22 @@
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+
+const exec = promisify(execFile);
+const engine = [
+  process.resourcesPath ? join(process.resourcesPath, 'espeak-ng', 'espeak-ng.exe') : undefined,
+  fileURLToPath(new URL('./build/espeak-ng/espeak-ng.exe', import.meta.url))
+].find(path => path && existsSync(path));
+
+export const latinVoices = engine ? ['f1', 'f2', 'f3', 'f4', 'f5', 'm1', 'm2', 'm3', 'm4', 'm5'].map(id => ({
+  id: 'builtin:' + id,
+  name: `${id[0] === 'f' ? 'Femenina' : 'Masculina'} ${id[1]}`,
+  locale: 'es-419'
+})) : [];
 
 export const windowsVoiceAvailable = process.platform === 'win32';
 
@@ -20,6 +38,10 @@ try {
     } else {
         $voice = $spanish | Where-Object { $_.VoiceInfo.Culture.Name -eq 'es-ES' } | Select-Object -First 1
     }
+    if ($request.voiceName) {
+        $voice = $spanish | Where-Object { $_.VoiceInfo.Name -ceq $request.voiceName } | Select-Object -First 1
+        if (-not $voice) { throw 'La voz elegida no está instalada.' }
+    }
     if (-not $voice) { $voice = $spanish | Select-Object -First 1 }
     if ($voice) { $speech.SelectVoice($voice.VoiceInfo.Name) }
     $cultureBytes = [System.Text.Encoding]::ASCII.GetBytes($speech.Voice.Culture.Name + [char]10)
@@ -39,7 +61,62 @@ try {
 `;
 const encodedScript = Buffer.from(script, 'utf16le').toString('base64');
 
-export function synthesize(text, speed, locale, signal) {
+const listScript = Buffer.from(`
+$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+Add-Type -AssemblyName System.Speech
+$speech = New-Object System.Speech.Synthesis.SpeechSynthesizer
+try {
+    $voices = @($speech.GetInstalledVoices() | Where-Object {
+        $_.Enabled -and $_.VoiceInfo.Culture.TwoLetterISOLanguageName -eq 'es'
+    } | ForEach-Object {
+        @{ id = ('system:' + $_.VoiceInfo.Name); name = $_.VoiceInfo.Name; locale = $_.VoiceInfo.Culture.Name }
+    })
+    ConvertTo-Json -InputObject $voices -Compress
+} finally {
+    $speech.Dispose()
+}
+`, 'utf16le').toString('base64');
+
+export async function listWindowsVoices() {
+  const { stdout } = await exec('powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', listScript], {
+    timeout: 5000, windowsHide: true
+  });
+  return JSON.parse(stdout.replace(/^\uFEFF/, ''));
+}
+
+async function synthesizeLatin(text, speed, voice, signal) {
+  const dir = await mkdtemp(join(tmpdir(), 'live-voz-audio-'));
+  const output = join(dir, 'speech.wav');
+  try {
+    let child;
+    const complete = new Promise((resolve, reject) => {
+      child = execFile(engine, ['-v', `es-419+${voice.id.slice(8)}`, '-s', String(Math.round(175 * speed)),
+        '-b', '1', '-w', output, '--stdin'], {
+        cwd: dirname(engine), env: { ...process.env, ESPEAK_DATA_PATH: join(dirname(engine), 'espeak-ng-data') },
+        signal, timeout: 12000, windowsHide: true
+      }, error => error ? reject(error) : resolve());
+    });
+    child.stdin.on('error', () => {});
+    child.stdin.end(text, 'utf8');
+    await complete;
+    const wav = await readFile(output);
+    if (wav.length < 45 || wav.length > 4_000_000 || wav.toString('ascii', 8, 12) !== 'WAVE') {
+      throw new Error('El motor de voz integrado devolvió audio no válido.');
+    }
+    return { wav, voiceLocale: voice.locale };
+  } finally {
+    await rm(dir, { force: true, recursive: true }).catch(() => {});
+  }
+}
+
+export function synthesize(text, speed, locale, signal, voiceId = '') {
+  if (voiceId.startsWith('builtin:')) {
+    const voice = latinVoices.find(item => item.id === voiceId);
+    if (!voice) throw new Error('La voz integrada no está disponible.');
+    return synthesizeLatin(text, speed, voice, signal);
+  }
+  const voiceName = voiceId.startsWith('system:') ? voiceId.slice(7) : '';
   const rate = Math.round(10 * Math.log2(speed));
   return new Promise((resolve, reject) => {
     const child = spawn('powershell.exe', [
@@ -76,6 +153,6 @@ export function synthesize(text, speed, locale, signal) {
       const voiceLocale = /^[a-z]{2,3}(?:-[a-zA-Z0-9]{2,8})*$/.test(culture) ? culture : undefined;
       resolve({ wav, voiceLocale });
     });
-    child.stdin.end(JSON.stringify({ text, rate, locale }));
+    child.stdin.end(JSON.stringify({ text, rate, locale, voiceName }));
   });
 }

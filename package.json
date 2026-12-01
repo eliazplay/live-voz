@@ -1,6 +1,6 @@
 {
   "name": "live-voz",
-  "version": "0.3.4",
+  "version": "0.3.5",
   "private": true,
   "type": "module",
   "engines": {
@@ -9,7 +9,7 @@
   "scripts": {
     "start": "node server.mjs",
     "desktop": "electron .",
-    "build:windows": "electron-builder --win nsis --x64 --publish never"
+    "build:windows": "powershell.exe -NoProfile -File ./scripts/prepare-voice-engine.ps1 && electron-builder --win nsis --x64 --publish never"
   },
   "optionalDependencies": {
     "tiktok-live-connector": "2.5.0"
@@ -28,7 +28,11 @@
       "public/**/*"
     ],
     "extraResources": [
-      "LEEME.md"
+      "LEEME.md",
+      {
+        "from": "build/espeak-ng",
+        "to": "espeak-ng"
+      }
     ],
     "win": {
       "icon": "build/icon.ico",

@@ -1,3 +1,4 @@
+import { randomInt } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 export class ProviderError extends Error {
@@ -27,7 +28,7 @@ export async function api(service, url, options) {
   return body;
 }
 
-function waitForSocket(url, signal, handle) {
+function waitForSocket(url, signal, handle, onOpen) {
   return new Promise((resolve, reject) => {
     signal.throwIfAborted();
     const socket = new WebSocket(url);
@@ -41,14 +42,17 @@ function waitForSocket(url, signal, handle) {
     }
     function abort() { finish(signal.reason); }
     signal.addEventListener('abort', abort, { once: true });
-    socket.addEventListener('open', () => clearTimeout(opening));
+    socket.addEventListener('open', () => {
+      clearTimeout(opening);
+      onOpen?.(socket);
+    });
     socket.addEventListener('error', () => finish(new Error('Error en WebSocket')));
     socket.addEventListener('close', () => finish());
     let pending = Promise.resolve();
     socket.addEventListener('message', ({ data }) => {
       pending = pending.then(() => {
         if (signal.aborted || socket.readyState !== WebSocket.OPEN) return;
-        return handle(JSON.parse(data));
+        return handle(data, socket);
       }).catch(finish);
     });
   });
@@ -83,11 +87,12 @@ export async function tiktokDirect(config, ctx) {
     ctx.signal.addEventListener('abort', onAbort, { once: true });
     connection.once(lib.ControlEvent.WEBSOCKET_CONNECTED, () => { connected = true; });
     connection.on(lib.WebcastEvent.CHAT, data => {
-      const author = data.user?.nickname || data.user?.displayId || data.nickname || data.user?.uniqueId || data.uniqueId;
+      const authorHandle = data.user?.displayId || data.user?.uniqueId || data.uniqueId;
+      const author = data.user?.nickname || data.nickname || authorHandle;
       const comment = data.content || data.comment;
       const upstreamId = [data.common?.msgId, data.msgId]
         .find(value => value != null && !['', '0'].includes(String(value)));
-      const accepted = ctx.message(author, comment, upstreamId, undefined, { historical: !connected });
+      const accepted = ctx.message(author, comment, upstreamId, undefined, { historical: !connected, authorHandle });
       if (accepted && connected && !receivedLiveComment) {
         receivedLiveComment = true;
         clearTimeout(waitForComment);
@@ -160,6 +165,78 @@ export async function youtube(config, ctx) {
     }
     pageToken = body.nextPageToken ?? pageToken;
     await sleep(Math.max(1000, body.pollingIntervalMillis || 5000), undefined, { signal: ctx.signal });
+  }
+}
+
+function twitchTag(value) {
+  const escapes = { s: ' ', ':': ';', r: '\r', n: '\n', '\\': '\\' };
+  return value?.replace(/\\(.)/g, (_, character) => escapes[character] ?? character);
+}
+
+export async function twitchGuest(config, ctx) {
+  const room = '#' + config.channel;
+  const endpoint = 'wss://irc-ws.chat.twitch.tv:443';
+  let failures = 0;
+  while (!ctx.signal.aborted) {
+    const nick = 'justinfan' + randomInt(10000, 89999);
+    const connection = new AbortController();
+    const signal = AbortSignal.any([ctx.signal, connection.signal]);
+    let joined = false;
+    const joining = setTimeout(() => connection.abort(new Error('Twitch no confirmó el chat.')), 18000);
+    try {
+      await waitForSocket(endpoint, signal, (data, socket) => {
+        for (const line of String(data).split(/\r?\n/)) {
+          if (line.startsWith('PING ')) {
+            socket.send('PONG ' + line.slice(5) + '\r\n');
+            continue;
+          }
+          if (line === 'RECONNECT') {
+            socket.close();
+            return;
+          }
+          const match = /^(?:@([^ ]+) )?:([^ ]+) ([^ ]+) (.*)$/.exec(line);
+          if (!match) continue;
+          const [, rawTags, prefix, command, argument] = match;
+          if (command === 'RECONNECT') {
+            socket.close();
+            return;
+          }
+          if (command === 'NOTICE' && (argument.startsWith(room + ' ') || /authentication failed/i.test(argument))) {
+            throw new ProviderError('Twitch no permite abrir este chat como invitado. Revisa que el canal sea público.');
+          }
+          if (!joined && (
+            (command === 'JOIN' && prefix.split('!')[0] === nick && argument.replace(/^:/, '') === room)
+            || (command === '366' && argument.split(' ')[1] === room)
+            || (command === 'PRIVMSG' && argument.startsWith(room + ' :'))
+          )) {
+            joined = true;
+            clearTimeout(joining);
+            ctx.state('live', `Escuchando el chat público de ${config.channel}.`);
+          }
+          if (command !== 'PRIVMSG' || !argument.startsWith(room + ' :')) continue;
+          const tags = Object.fromEntries((rawTags ?? '').split(';').filter(Boolean).map(tag => {
+            const equals = tag.indexOf('=');
+            return equals < 0 ? [tag, ''] : [tag.slice(0, equals), tag.slice(equals + 1)];
+          }));
+          const login = prefix.split('!')[0];
+          const text = argument.slice(room.length + 2);
+          const timestamp = Number(tags['tmi-sent-ts']) || undefined;
+          ctx.message(twitchTag(tags['display-name']) || login, text, tags.id, timestamp, { authorHandle: login });
+        }
+      }, socket => {
+        socket.send('CAP REQ :twitch.tv/tags twitch.tv/commands\r\n');
+        socket.send(`NICK ${nick}\r\n`);
+        socket.send(`JOIN ${room}\r\n`);
+      });
+    } catch (error) {
+      if (ctx.signal.aborted || error instanceof ProviderError) throw error;
+    } finally {
+      clearTimeout(joining);
+    }
+    if (joined) failures = 0;
+    if (++failures > 3) throw new ProviderError('No se pudo abrir el chat público de Twitch.');
+    ctx.state('waiting', 'Reconectando con Twitch…');
+    await sleep(failures * 2000, undefined, { signal: ctx.signal });
   }
 }
 
@@ -245,7 +322,8 @@ export async function twitch(config, ctx) {
     }
     resetWatchdog();
     try {
-      await waitForSocket(endpoint, signal, async entry => {
+      await waitForSocket(endpoint, signal, async data => {
+        const entry = JSON.parse(data);
         resetWatchdog();
         switch (entry.metadata.message_type) {
           case 'session_welcome': {

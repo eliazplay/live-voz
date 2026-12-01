@@ -117,3 +117,5 @@ dialog::backdrop { background: #0c0d12be; }
 }
 
 .audio-help { color: var(--muted); font-size: 12px; line-height: 1.5; margin-top: 9px; }
+
+.feed-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 5px; }

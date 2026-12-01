@@ -2,9 +2,9 @@ import http from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { execFile } from 'node:child_process';
 import { randomUUID, verify } from 'node:crypto';
-import { ProviderError, tiktokDirect, youtube, twitch, kick } from './providers.mjs';
+import { ProviderError, tiktokDirect, youtube, twitch, twitchGuest, kick } from './providers.mjs';
 
-import { synthesize, windowsVoiceAvailable } from './voice.mjs';
+import { latinVoices, listWindowsVoices, synthesize, windowsVoiceAvailable } from './voice.mjs';
 
 const port = Number(process.env.LIVE_VOZ_PORT ?? 3000);
 const kickPort = Number(process.env.LIVE_VOZ_KICK_PORT ?? 3001);
@@ -19,6 +19,7 @@ const history = [];
 const seen = new Set();
 let kickSubscription;
 let activeSyntheses = 0;
+let windowsVoiceList;
 
 const assets = new Map(await Promise.all([
   ['/', 'index.html', 'text/html; charset=utf-8'],
@@ -46,7 +47,7 @@ function status(id, state, detail, authorize) {
   emit('status', { id, ...statuses[id] });
 }
 
-function addMessage(platform, author, text, providerId, sentAt, { historical = false } = {}) {
+function addMessage(platform, author, text, providerId, sentAt, { historical = false, authorHandle } = {}) {
   if (typeof text !== 'string' || !text.trim()) return false;
   const id = `${platform}:${providerId ?? randomUUID()}`;
   if (seen.has(id)) return false;
@@ -55,7 +56,8 @@ function addMessage(platform, author, text, providerId, sentAt, { historical = f
   const parsedDate = sentAt ? new Date(sentAt).getTime() : NaN;
   const message = {
     id, platform,
-    author: String(author || 'Anónimo').slice(0, 100),
+    author: String(author || authorHandle || 'Anónimo').slice(0, 100),
+    ...(authorHandle ? { authorHandle: String(authorHandle).slice(0, 100) } : {}),
     text: text.trim().slice(0, 1500),
     time: Number.isFinite(parsedDate) ? parsedDate : Date.now(),
     ...(historical ? { historical: true } : {})
@@ -96,13 +98,32 @@ function youtubeId(input) {
   } catch {}
 }
 
+function liveChannel(input, platform) {
+  const tiktok = platform === 'TikTok';
+  if (tiktok && /^@?[\w.]{1,40}$/.test(input)) return input.replace(/^@/, '');
+  try {
+    const url = new URL(input);
+    if (url.protocol !== 'https:' || url.username || url.password) throw new Error();
+    if (tiktok && ['tiktok.com', 'www.tiktok.com'].includes(url.hostname)) {
+      const match = url.pathname.match(/^\/@([\w.]{1,40})(?:\/live)?\/?$/);
+      if (match) return match[1];
+    }
+    if (!tiktok && ['twitch.tv', 'www.twitch.tv', 'm.twitch.tv'].includes(url.hostname)) {
+      const match = url.pathname.match(/^\/([a-z0-9_]{1,25})\/?$/i);
+      const reserved = ['videos', 'directory', 'downloads', 'settings', 'search', 'subscriptions', 'turbo', 'wallet'];
+      if (match && !reserved.includes(match[1].toLowerCase())) return match[1].toLowerCase();
+    }
+  } catch {}
+  throw new ProviderError(`Pega un enlace válido del LIVE de ${platform}.`);
+}
+
 function connector(id, config) {
   const token = /^[\w.+/=:-]{4,512}$/;
   const channel = /^[\w.-]{1,60}$/;
   switch (id) {
     case 'tiktok':
       return [tiktokDirect, {
-        channel: field(config, 'channel', 'Usuario', /^@?[\w.]{1,40}$/).replace(/^@/, '')
+        channel: liveChannel(field(config, 'channel', 'Enlace del LIVE', /^.{1,800}$/), 'TikTok')
       }];
     case 'youtube': {
       const video = youtubeId(field(config, 'video', 'Enlace del directo', /^.{1,800}$/)) ?? '';
@@ -110,6 +131,9 @@ function connector(id, config) {
       return [youtube, { video, key: field(config, 'key', 'Clave de la API', token) }];
     }
     case 'twitch':
+      if (!config.clientId) return [twitchGuest, {
+        channel: liveChannel(field(config, 'channel', 'Enlace del LIVE', /^.{1,800}$/), 'Twitch')
+      }];
       return [twitch, {
         channel: field(config, 'channel', 'Canal', channel, true),
         clientId: field(config, 'clientId', 'Client ID', token)
@@ -173,6 +197,11 @@ const panel = http.createServer(async (req, res) => {
       res.writeHead(200, { 'Content-Type': asset.type, 'Cache-Control': 'no-cache' });
       return res.end(asset.data);
     }
+    if (req.url === '/api/voices') {
+      if (demoOnly || !windowsVoiceAvailable || req.headers['sec-fetch-site'] === 'cross-site') return data(res, 403, {});
+      windowsVoiceList ??= listWindowsVoices().catch(() => []);
+      return data(res, 200, { integrated: latinVoices, installed: await windowsVoiceList });
+    }
     if (req.url === '/events') {
       if (clients.size >= 24) return data(res, 503, { error: 'Demasiadas pestañas abiertas.' });
       res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache, no-transform', 'X-Accel-Buffering': 'no' });
@@ -192,18 +221,22 @@ const panel = http.createServer(async (req, res) => {
     res.once('close', () => abort.abort());
     activeSyntheses++;
     try {
-      const { text, speed, locale = 'es-419' } = JSON.parse(await readBody(req, 5000)) ?? {};
+      const { text, speed, locale = 'es-419', voice = '' } = JSON.parse(await readBody(req, 5000)) ?? {};
       if (typeof text !== 'string' || !text.trim() || text.length > 500 || !Number.isFinite(speed) || speed < 0.7 || speed > 1.5 || !['es-419', 'es-ES'].includes(locale)) {
         return data(res, 400, { error: 'Solicitud de voz no válida.' });
       }
-      const { wav, voiceLocale } = await synthesize(text, speed, locale, abort.signal);
+      const validVoice = voice === '' || (typeof voice === 'string' && (
+        latinVoices.some(item => item.id === voice && item.locale === locale) || /^system:[^\x00-\x1f]{1,160}$/.test(voice)
+      ));
+      if (!validVoice) return data(res, 400, { error: 'Selecciona una voz disponible para ese idioma.' });
+      const { wav, voiceLocale } = await synthesize(text, speed, locale, abort.signal, voice);
       res.writeHead(200, {
         'Content-Type': 'audio/wav', 'Content-Length': wav.length, 'Cache-Control': 'no-store',
         ...(voiceLocale ? { 'Content-Language': voiceLocale } : {})
       });
       return res.end(wav);
     } catch {
-      if (!abort.signal.aborted) return data(res, 503, { error: 'Windows no pudo generar la voz. Comprueba las voces instaladas en el sistema.' });
+      if (!abort.signal.aborted) return data(res, 503, { error: 'No se pudo generar el audio. Prueba otra voz disponible.' });
     } finally {
       activeSyntheses--;
     }

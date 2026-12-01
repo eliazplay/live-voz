@@ -23,6 +23,8 @@ let clip;
 let clipUrl;
 let clipRequest;
 let streamVoice = false;
+let windowsVoices;
+let voiceListRequested = false;
 let desktopMode = false;
 let speechStarted;
 let speechDeadline;
@@ -67,6 +69,7 @@ function canSpeak() {
 
 function updateSpeechStatus() {
   $('skip').disabled = !current;
+  $('stop-reading').disabled = !current && !autopilot && !queue.length;
   if (!canSpeak()) {
     $('voice-status').textContent = 'Este navegador no ofrece texto a voz.';
   } else if (voiceError) {
@@ -107,7 +110,7 @@ function completeReading(error) {
   speakNext();
 }
 
-async function playStreamVoice(text, speed, locale) {
+async function playStreamVoice(text, speed, locale, voice) {
   const request = new AbortController();
   clipRequest = request;
   const isCurrent = () => clipRequest === request;
@@ -118,7 +121,7 @@ async function playStreamVoice(text, speed, locale) {
     const response = await fetch('/api/voice', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ text, speed, locale }),
+      body: JSON.stringify({ text, speed, locale, ...(voice ? { voice } : {}) }),
       signal: request.signal
     });
     if (!response.ok) {
@@ -157,15 +160,32 @@ function showVoiceLocale(locale, actual) {
   }
 }
 
+function textWithoutEmoji(value) {
+  return value
+    .replace(/[#*0-9]\uFE0F?\u20E3|\p{Extended_Pictographic}|\p{Regional_Indicator}|\p{Emoji_Modifier}|[\u200D\uFE0E\uFE0F\u{E0020}-\u{E007F}]/gu, ' ')
+    .replace(/\s+/gu, ' ')
+    .trim();
+}
+
+function speakableName(value = '') {
+  const name = textWithoutEmoji(value.normalize('NFKC'))
+    .replace(/[^\p{L}\p{M}\p{N}'’ -]/gu, ' ')
+    .replace(/\s+/gu, ' ')
+    .trim();
+  return /[\p{L}\p{N}]/u.test(name) ? Array.from(name).slice(0, 60).join('') : '';
+}
+
 function speakNext() {
   if (!canSpeak() || current || !queue.length) return updateSpeechStatus();
   current = queue.shift();
-  const author = current.test || !$('read-author').checked ? '' : `${current.author.slice(0, 60)} dice: `;
-  const text = author + current.text.slice(0, 420);
+  const author = current.test || !$('read-author').checked
+    ? ''
+    : speakableName(current.author) || speakableName(current.authorHandle) || 'Un espectador';
+  const text = (author ? `${author} dice: ` : '') + current.spokenText.slice(0, 420);
   const speed = Number($('rate').value);
   const locale = $('voice-locale').value;
   if (useAudioPlayer()) {
-    void playStreamVoice(text, speed, locale);
+    void playStreamVoice(text, speed, locale, $('voice').value);
     updateSpeechStatus();
     return;
   }
@@ -202,39 +222,79 @@ function speakNext() {
 
 function enqueue(message, priority = false) {
   if (!canSpeak()) return;
+  const spokenText = textWithoutEmoji(message.text);
+  if (!spokenText) return;
+  const reading = { ...message, spokenText };
   voiceError = '';
   if (priority) {
     cancelCurrent();
-    queue.unshift(message);
+    queue.unshift(reading);
     if (queue.length > MAX_QUEUE) queue.pop();
   } else {
     if (queue.length >= MAX_QUEUE) queue.shift();
-    queue.push(message);
+    queue.push(reading);
   }
   speakNext();
 }
 
-function syncVoices() {
-  if (!speaking) return;
-  const select = $('voice');
-  const previous = select.value;
-  select.replaceChildren(new Option('Automática · voz del sistema', ''));
-  const voices = speaking.getVoices().filter(voice => voice.localService);
-  for (const voice of voices) select.add(new Option(`${voice.name} (${voice.lang})`, voice.voiceURI));
-  if (voices.some(voice => voice.voiceURI === previous)) select.value = previous;
+function addVoiceGroup(select, label, voices) {
+  if (!voices.length) return;
+  const group = element('optgroup');
+  group.label = label;
+  for (const voice of voices) group.append(new Option(voice.label, voice.value));
+  select.append(group);
 }
 
-$('toggle-voice').addEventListener('click', () => {
-  autopilot = !autopilot;
-  voiceError = '';
-  $('toggle-voice').setAttribute('aria-pressed', String(autopilot));
-  $('toggle-voice').textContent = autopilot ? 'Desactivar voz' : 'Activar voz';
-  if (!autopilot) {
-    queue.length = 0;
-    cancelCurrent();
-    updateSpeechStatus();
-    return;
+function syncVoices() {
+  const select = $('voice');
+  const previous = select.value;
+  const locale = $('voice-locale').value;
+  select.replaceChildren(new Option('Automática · voz del sistema', ''));
+  if (useAudioPlayer()) {
+    const installed = windowsVoices?.installed ?? [];
+    const integrated = windowsVoices?.integrated ?? [];
+    addVoiceGroup(select, 'Voces de Windows', installed.filter(voice => matchesLocale(voice.locale, locale))
+      .map(voice => ({ label: `${voice.name} (${voice.locale})`, value: voice.id })));
+    addVoiceGroup(select, 'Voces latinoamericanas integradas (sintéticas)', integrated.filter(voice => voice.locale === locale)
+      .map(voice => ({ label: voice.name, value: voice.id })));
+  } else {
+    const voices = speaking?.getVoices().filter(voice => voice.localService) ?? [];
+    for (const voice of voices) select.add(new Option(`${voice.name} (${voice.lang})`, voice.voiceURI));
   }
+  if ([...select.options].some(option => option.value === previous)) select.value = previous;
+}
+
+async function loadWindowsVoices() {
+  if (voiceListRequested) return;
+  voiceListRequested = true;
+  try {
+    const response = await fetch('/api/voices');
+    if (!response.ok) throw new Error();
+    windowsVoices = await response.json();
+    syncVoices();
+  } catch {
+    voiceListRequested = false;
+  }
+}
+
+function setAutopilot(enabled) {
+  autopilot = enabled;
+  voiceError = '';
+  $('toggle-voice').setAttribute('aria-pressed', String(enabled));
+  $('toggle-voice').textContent = enabled ? 'Desactivar voz' : 'Activar voz';
+}
+
+function stopReading() {
+  setAutopilot(false);
+  queue.length = 0;
+  cancelCurrent();
+  updateSpeechStatus();
+}
+
+$('stop-reading').addEventListener('click', stopReading);
+$('toggle-voice').addEventListener('click', () => {
+  if (autopilot) return stopReading();
+  setAutopilot(true);
   enqueue({ author: 'Live Voz', text: 'Lectura automática activada.', test: true }, true);
 });
 $('test-voice').addEventListener('click', () => enqueue({
@@ -249,11 +309,11 @@ syncVoices();
 function updateAudioMode() {
   const routed = useAudioPlayer();
   $('audio-help').hidden = !routed;
-  $('voice-label').hidden = routed;
-  $('voice').hidden = routed;
   $('audio-mode').options[1].disabled = !streamVoice;
   for (const id of ['toggle-voice', 'test-voice', 'rate', 'read-author', 'voice-locale']) $(id).disabled = !canSpeak();
-  $('voice').disabled = !speaking || routed;
+  $('voice').disabled = !canSpeak();
+  syncVoices();
+  if (routed) void loadWindowsVoices();
   for (const read of $('messages').querySelectorAll('button')) read.disabled = !canSpeak();
   updateSpeechStatus();
 }
@@ -262,7 +322,7 @@ for (const control of ['audio-mode', 'voice-locale']) {
     queue.length = 0;
     voiceError = '';
     $('voice-locale-note').hidden = true;
-    if (control === 'voice-locale') $('voice').value = '';
+    $('voice').value = '';
     cancelCurrent();
     updateAudioMode();
   });
@@ -347,8 +407,8 @@ $('demo').addEventListener('click', () => {
 
 const specs = {
   tiktok: {
-    fields: [['channel', 'Usuario de TikTok', 'text', '@usuario']],
-    help: 'Escribe tu @usuario cuando tu LIVE público esté activo.'
+    fields: [['channel', 'Enlace del LIVE de TikTok', 'text', 'https://www.tiktok.com/@usuario/live']],
+    help: 'Pega el enlace de un LIVE público o escribe el @usuario.'
   },
   youtube: {
     fields: [['video', 'Enlace del directo', 'text', 'https://www.youtube.com/live/…'], ['key', 'Clave de la API', 'password', 'YouTube Data API v3']],
@@ -356,9 +416,8 @@ const specs = {
     help: 'Activa YouTube Data API v3 en Google Cloud y crea una clave. Usa un vídeo en directo con chat activo.'
   },
   twitch: {
-    fields: [['clientId', 'Client ID', 'text', 'ID de tu aplicación pública'], ['channel', 'Canal (opcional)', 'text', 'Tu canal si lo dejas vacío']],
-    link: ['Abrir la consola de Twitch', 'https://dev.twitch.tv/console/apps'],
-    help: 'Registra una aplicación de tipo Public en Twitch. Al conectar, el panel te dará el enlace para autorizar el acceso de lectura.'
+    fields: [['channel', 'Enlace del LIVE de Twitch', 'text', 'https://www.twitch.tv/canal']],
+    help: 'Pega el enlace del canal mientras transmite. Live Voz lee el chat público como invitado.'
   },
   kick: {
     fields: [['channel', 'Canal', 'text', 'nombre-del-canal'], ['clientId', 'Client ID', 'text', 'ID de tu aplicación'], ['secret', 'Client secret', 'password', 'Secreto de tu aplicación']],
@@ -421,7 +480,7 @@ function openDialog(id) {
     const label = element('label', title, 'dialog-field');
     const input = element(type === 'select' ? 'select' : 'input');
     input.name = name;
-    input.required = !(id === 'twitch' && name === 'channel');
+    input.required = true;
     if (type === 'select') {
       for (const [value, text] of options) input.add(new Option(text, value));
     } else {
