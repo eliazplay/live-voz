@@ -1,0 +1,482 @@
+const $ = id => document.getElementById(id);
+const platforms = {
+  tiktok: { name: 'TikTok', badge: 'TT' },
+  youtube: { name: 'YouTube', badge: 'YT' },
+  twitch: { name: 'Twitch', badge: 'TW' },
+  kick: { name: 'Kick', badge: 'K' }
+};
+const sites = Object.keys(platforms);
+const sample = [
+  ['tiktok', 'Lucía', '¡Saludos desde Valencia!'],
+  ['youtube', 'Mario', '¿Puedes repetir el último paso?'],
+  ['twitch', 'Noa', 'Primera vez por aquí. ¡Buenas!'],
+  ['kick', 'Alex', 'Se escucha perfecto.']
+];
+const speaking = window.speechSynthesis;
+const queue = [];
+const MAX_QUEUE = 8;
+const oldMessages = new Map();
+const sources = new Map();
+let current;
+let utterance;
+let clip;
+let clipUrl;
+let clipRequest;
+let streamVoice = false;
+let speechStarted;
+let speechDeadline;
+let autopilot = false;
+let demoTimers = [];
+let filter = '';
+let activeDialog;
+let dialogVersion = 0;
+let serverOnline = false;
+let demoOnly = false;
+let kickPort = 3001;
+let voiceError = '';
+
+function element(tag, text, className) {
+  const node = document.createElement(tag);
+  if (text) node.textContent = text;
+  if (className) node.className = className;
+  return node;
+}
+
+function control(text, className) {
+  const button = element('button', text, className);
+  button.type = 'button';
+  return button;
+}
+
+function external(text, url) {
+  const link = element('a', text);
+  link.href = url;
+  link.target = '_blank';
+  link.rel = 'noopener noreferrer';
+  return link;
+}
+
+function useAudioPlayer() {
+  return streamVoice && $('audio-mode').value === 'windows';
+}
+
+function canSpeak() {
+  return useAudioPlayer() || Boolean(speaking);
+}
+
+function updateSpeechStatus() {
+  $('skip').disabled = !current;
+  if (!canSpeak()) {
+    $('voice-status').textContent = 'Este navegador no ofrece texto a voz.';
+  } else if (voiceError) {
+    $('voice-status').textContent = voiceError;
+  } else if (current) {
+    const next = queue.length ? ` · ${queue.length} en cola` : '';
+    $('voice-status').textContent = `Leyendo a ${current.author}${next}`;
+  } else {
+    $('voice-status').textContent = autopilot ? 'Voz activa · esperando comentarios' : 'Voz desactivada';
+  }
+}
+
+function cancelCurrent() {
+  current = undefined;
+  utterance = undefined;
+  clearTimeout(speechStarted);
+  clearTimeout(speechDeadline);
+  speaking?.cancel();
+  clipRequest?.abort();
+  clipRequest = undefined;
+  if (clip) {
+    clip.pause();
+    clip.removeAttribute('src');
+    clip = undefined;
+  }
+  if (clipUrl) {
+    URL.revokeObjectURL(clipUrl);
+    clipUrl = undefined;
+  }
+}
+
+function completeReading(error) {
+  if (error) {
+    voiceError = error;
+    queue.length = 0;
+  }
+  cancelCurrent();
+  speakNext();
+}
+
+async function playStreamVoice(text, speed) {
+  const request = new AbortController();
+  clipRequest = request;
+  const isCurrent = () => clipRequest === request;
+  speechDeadline = setTimeout(() => {
+    if (isCurrent()) completeReading('La salida de audio tardó demasiado. Vuelve a probar.');
+  }, 65000);
+  try {
+    const response = await fetch('/api/voice', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text, speed }),
+      signal: request.signal
+    });
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({}));
+      throw new Error(error.error || 'No se pudo generar el audio.');
+    }
+    const audio = await response.blob();
+    if (!isCurrent()) return;
+    clipUrl = URL.createObjectURL(audio);
+    clip = new Audio(clipUrl);
+    clip.addEventListener('ended', () => { if (isCurrent()) completeReading(); }, { once: true });
+    clip.addEventListener('error', () => {
+      if (isCurrent()) completeReading('No se pudo reproducir el audio.');
+    }, { once: true });
+    await clip.play();
+  } catch (error) {
+    if (isCurrent()) {
+      completeReading(error.name === 'NotAllowedError' ? 'Pulsa Probar voz para permitir el audio en esta pestaña.' : error.message);
+    }
+  }
+}
+
+function speakNext() {
+  if (!canSpeak() || current || !queue.length) return updateSpeechStatus();
+  current = queue.shift();
+  const author = current.test || !$('read-author').checked ? '' : `${current.author.slice(0, 60)} dice: `;
+  const text = author + current.text.slice(0, 420);
+  const speed = Number($('rate').value);
+  if (useAudioPlayer()) {
+    void playStreamVoice(text, speed);
+    updateSpeechStatus();
+    return;
+  }
+  const line = new SpeechSynthesisUtterance(text);
+  line.rate = speed;
+  const selected = speaking.getVoices().find(voice => voice.voiceURI === $('voice').value);
+  const localSpanish = speaking.getVoices().find(voice => voice.localService && voice.lang.toLowerCase().startsWith('es'));
+  const voice = selected ?? localSpanish;
+  if (voice) line.voice = voice;
+  line.lang = voice?.lang ?? 'es-ES';
+  utterance = line;
+  function finished(event) {
+    if (utterance !== line) return;
+    completeReading(event.type === 'error' ? 'La voz falló. Prueba otra voz del navegador.' : undefined);
+  }
+  line.onstart = () => clearTimeout(speechStarted);
+  line.onend = finished;
+  line.onerror = finished;
+  speechStarted = setTimeout(() => {
+    voiceError = 'La voz no arrancó. Pulsa Probar voz o elige otra voz.';
+    queue.length = 0;
+    cancelCurrent();
+    updateSpeechStatus();
+  }, 5000);
+  speechDeadline = setTimeout(() => { cancelCurrent(); speakNext(); }, 60000);
+  speaking.speak(line);
+  updateSpeechStatus();
+}
+
+function enqueue(message, priority = false) {
+  if (!canSpeak()) return;
+  voiceError = '';
+  if (priority) {
+    cancelCurrent();
+    queue.unshift(message);
+    if (queue.length > MAX_QUEUE) queue.pop();
+  } else {
+    if (queue.length >= MAX_QUEUE) queue.shift();
+    queue.push(message);
+  }
+  speakNext();
+}
+
+function syncVoices() {
+  if (!speaking) return;
+  const select = $('voice');
+  const previous = select.value;
+  select.replaceChildren(new Option('Español · voz del sistema', ''));
+  const voices = speaking.getVoices().filter(voice => voice.localService);
+  for (const voice of voices) select.add(new Option(`${voice.name} (${voice.lang})`, voice.voiceURI));
+  if (voices.some(voice => voice.voiceURI === previous)) select.value = previous;
+}
+
+$('toggle-voice').addEventListener('click', () => {
+  autopilot = !autopilot;
+  voiceError = '';
+  $('toggle-voice').setAttribute('aria-pressed', String(autopilot));
+  $('toggle-voice').textContent = autopilot ? 'Desactivar voz' : 'Activar voz';
+  if (!autopilot) {
+    queue.length = 0;
+    cancelCurrent();
+    updateSpeechStatus();
+    return;
+  }
+  enqueue({ author: 'Live Voz', text: 'Lectura automática activada.', test: true }, true);
+});
+$('test-voice').addEventListener('click', () => enqueue({
+  author: 'Prueba', text: 'Hola. Así se escucharán los comentarios de tu directo.', test: true
+}, true));
+$('skip').addEventListener('click', () => { cancelCurrent(); speakNext(); });
+$('rate').addEventListener('input', () => {
+  $('rate-value').textContent = `${Number($('rate').value).toLocaleString('es')}×`;
+});
+speaking?.addEventListener('voiceschanged', syncVoices);
+syncVoices();
+function updateAudioMode() {
+  const routed = useAudioPlayer();
+  $('audio-help').hidden = !routed;
+  $('voice-label').hidden = routed;
+  $('voice').hidden = routed;
+  $('audio-mode').options[1].disabled = !streamVoice;
+  for (const id of ['toggle-voice', 'test-voice', 'rate', 'read-author']) $(id).disabled = !canSpeak();
+  $('voice').disabled = !speaking || routed;
+  for (const read of $('messages').querySelectorAll('button')) read.disabled = !canSpeak();
+  updateSpeechStatus();
+}
+$('audio-mode').addEventListener('change', () => {
+  queue.length = 0;
+  voiceError = '';
+  cancelCurrent();
+  updateAudioMode();
+});
+updateAudioMode();
+
+const timeFormat = new Intl.DateTimeFormat('es', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+function messageNode(message) {
+  const row = element('li', '', 'message');
+  row.dataset.id = message.id;
+  const body = element('div');
+  const header = element('header');
+  const badge = element('span', platforms[message.platform].name, 'platform-name');
+  badge.dataset.platform = message.platform;
+  const time = element('time', timeFormat.format(message.time));
+  time.dateTime = new Date(message.time).toISOString();
+  header.append(badge, element('strong', message.author), time);
+  if (message.demo) header.append(element('span', 'Prueba', 'sample'));
+  body.append(header, element('p', message.text));
+  const read = control('Leer', 'quiet');
+  read.disabled = !canSpeak();
+  read.setAttribute('aria-label', `Leer comentario de ${message.author}`);
+  read.addEventListener('click', () => enqueue(message, true));
+  row.append(body, read);
+  return row;
+}
+
+function updateFeed() {
+  const rows = [...oldMessages.values()].filter(message => !filter || message.platform === filter);
+  const feed = $('feed');
+  const shouldScroll = feed.scrollHeight - feed.scrollTop - feed.clientHeight < 60;
+  const list = $('messages');
+  const existing = new Map([...list.children].map(node => [node.dataset.id, node]));
+  const wanted = new Set(rows.map(message => message.id));
+  for (const [id, node] of existing) {
+    if (!wanted.has(id)) node.remove();
+  }
+  rows.forEach((message, index) => {
+    const node = existing.get(message.id) ?? messageNode(message);
+    const position = list.children[index] ?? null;
+    if (node !== position) list.insertBefore(node, position);
+  });
+  $('empty').hidden = rows.length > 0;
+  $('message-count').textContent = `${rows.length} ${rows.length === 1 ? 'mensaje' : 'mensajes'}`;
+  if (shouldScroll) feed.scrollTop = feed.scrollHeight;
+}
+
+function add(message, aloud = true) {
+  if (!platforms[message.platform] || oldMessages.has(message.id)) return;
+  oldMessages.set(message.id, message);
+  if (oldMessages.size > 200) oldMessages.delete(oldMessages.keys().next().value);
+  if (autopilot && aloud) enqueue(message);
+}
+
+for (const id of ['', ...sites]) {
+  const chip = control(platforms[id]?.name ?? 'Todos');
+  chip.setAttribute('aria-pressed', String(id === filter));
+  chip.dataset.filter = id;
+  chip.addEventListener('click', () => {
+    filter = id;
+    for (const button of $('filters').children) button.setAttribute('aria-pressed', String(button.dataset.filter === filter));
+    updateFeed();
+  });
+  $('filters').append(chip);
+}
+
+function stopDemo() {
+  for (const timer of demoTimers) clearTimeout(timer);
+  demoTimers = [];
+  $('demo').textContent = 'Simular chat';
+}
+$('demo').addEventListener('click', () => {
+  if (demoTimers.length) return stopDemo();
+  $('demo').textContent = 'Detener simulación';
+  demoTimers = sample.map(([platform, author, text], index) => setTimeout(() => {
+    add({ id: crypto.randomUUID(), platform, author, text, time: Date.now(), demo: true });
+    updateFeed();
+    if (index === sample.length - 1) stopDemo();
+  }, index * 1600));
+});
+
+const specs = {
+  tiktok: {
+    fields: [
+      ['mode', 'Conexión', 'select', '', [['direct', 'Directa · conector comunitario'], ['bridge', 'Con TikFinity para Windows']]],
+      ['channel', 'Usuario de TikTok', 'text', '@usuario'],
+      ['signer', 'Clave de Euler Stream', 'password', 'Clave del servicio de conexión']
+    ],
+    link: ['Obtener clave de Euler Stream', 'https://www.eulerstream.com/'],
+    help: 'Inicia un directo público. La conexión directa usa un conector comunitario y requiere una clave de Euler Stream.'
+  },
+  youtube: {
+    fields: [['video', 'Enlace del directo', 'text', 'https://www.youtube.com/live/…'], ['key', 'Clave de la API', 'password', 'YouTube Data API v3']],
+    link: ['Abrir Google Cloud Console', 'https://console.cloud.google.com/apis/library/youtube.googleapis.com'],
+    help: 'Activa YouTube Data API v3 en Google Cloud y crea una clave. Usa un vídeo en directo con chat activo.'
+  },
+  twitch: {
+    fields: [['clientId', 'Client ID', 'text', 'ID de tu aplicación pública'], ['channel', 'Canal (opcional)', 'text', 'Tu canal si lo dejas vacío']],
+    link: ['Abrir la consola de Twitch', 'https://dev.twitch.tv/console/apps'],
+    help: 'Registra una aplicación de tipo Public en Twitch. Al conectar, el panel te dará el enlace para autorizar el acceso de lectura.'
+  },
+  kick: {
+    fields: [['channel', 'Canal', 'text', 'nombre-del-canal'], ['clientId', 'Client ID', 'text', 'ID de tu aplicación'], ['secret', 'Client secret', 'password', 'Secreto de tu aplicación']],
+    link: ['Abrir configuración para desarrolladores', 'https://kick.com/settings/developer'],
+    help: ''
+  }
+};
+
+async function api(action, id, fields = {}) {
+  const response = await fetch(`/api/${action}/${id}`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(fields)
+  });
+  const result = await response.json();
+  if (!response.ok) throw new Error(result.error);
+}
+
+function drawSource(id, info) {
+  const source = sources.get(id);
+  source.dataset.state = info.state;
+  source.querySelector('.detail').textContent = info.detail;
+  const button = source.querySelector('button');
+  const active = ['live', 'waiting'].includes(info.state);
+  button.disabled = !serverOnline || demoOnly;
+  button.textContent = active ? 'Detener' : 'Conectar';
+  button.setAttribute('aria-label', `${button.textContent} ${platforms[id].name}`);
+  button.onclick = active
+    ? () => api('disconnect', id).catch(error => drawSource(id, { state: 'error', detail: error.message }))
+    : () => openDialog(id);
+  source.querySelector('a')?.remove();
+  if (info.authorize) source.append(external('Autorizar en Twitch ↗', info.authorize));
+  const count = [...sources.values()].filter(item => item.dataset.state === 'live').length;
+  $('connected-count').textContent = `${count} ${count === 1 ? 'conectada' : 'conectadas'}`;
+}
+
+for (const id of sites) {
+  const platform = platforms[id];
+  const row = element('div', '', 'source');
+  const badge = element('span', platform.badge, 'source-badge');
+  badge.dataset.platform = id;
+  badge.setAttribute('aria-hidden', 'true');
+  const info = element('div');
+  const detail = element('small');
+  detail.append(element('i', '', 'state-dot'), element('span', '', 'detail'));
+  info.append(element('strong', platform.name), detail);
+  row.append(badge, info, control('Conectar', 'quiet'));
+  $('sources').append(row);
+  sources.set(id, row);
+  drawSource(id, { state: 'off', detail: 'Sin conexión' });
+}
+
+function openDialog(id) {
+  activeDialog = id;
+  dialogVersion++;
+  $('connection-title').textContent = `Conectar ${platforms[id].name}`;
+  $('form-error').textContent = '';
+  const spec = specs[id];
+  const parent = $('connection-fields');
+  parent.replaceChildren();
+  const fields = new Map();
+  for (const [name, title, type, placeholder, options] of spec.fields) {
+    const label = element('label', title, 'dialog-field');
+    const input = element(type === 'select' ? 'select' : 'input');
+    input.name = name;
+    input.required = !(id === 'twitch' && name === 'channel');
+    if (type === 'select') {
+      for (const [value, text] of options) input.add(new Option(text, value));
+    } else {
+      input.type = type;
+      input.placeholder = placeholder;
+      input.autocomplete = 'off';
+      input.spellcheck = false;
+    }
+    fields.set(name, { input, label });
+    label.append(input);
+    parent.append(label);
+  }
+  const help = element('p', spec.help, 'dialog-help');
+  const link = external(...spec.link);
+  const linkWrapper = element('p', '', 'dialog-help');
+  linkWrapper.append(link);
+  parent.append(help, linkWrapper);
+  if (id === 'tiktok') {
+    function switchMode() {
+      const bridge = fields.get('mode').input.value === 'bridge';
+      for (const key of ['channel', 'signer']) {
+        const { label, input } = fields.get(key);
+        input.disabled = bridge;
+        label.hidden = bridge;
+      }
+      help.textContent = bridge ? 'Abre TikFinity para Windows en este ordenador y conéctalo a tu directo.' : spec.help;
+      link.textContent = bridge ? 'Abrir TikFinity' : spec.link[0];
+      link.href = bridge ? 'https://tikfinity.com/es/' : spec.link[1];
+    }
+    fields.get('mode').input.addEventListener('change', switchMode);
+    switchMode();
+  }
+  if (id === 'kick') {
+    help.textContent = `En Kick, activa Subscribe to events y apunta el webhook HTTPS al puerto local ${kickPort}, ruta /kick/webhook. La guía incluida explica cómo usar un túnel.`;
+  }
+  $('connection').showModal();
+}
+$('close').addEventListener('click', () => $('connection').close());
+$('connection-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  const button = event.submitter;
+  const version = dialogVersion;
+  const dialog = $('connection');
+  button.disabled = true;
+  try {
+    await api('connect', activeDialog, Object.fromEntries(new FormData(event.currentTarget)));
+    if (version === dialogVersion && dialog.open) dialog.close();
+  } catch (error) {
+    if (version === dialogVersion && dialog.open) $('form-error').textContent = error.message || 'No se pudo conectar.';
+  } finally {
+    button.disabled = false;
+  }
+});
+
+const stream = new EventSource('/events');
+function showServer(connected) {
+  serverOnline = connected;
+  $('server').dataset.online = String(connected);
+  $('server').lastElementChild.textContent = connected ? 'Panel conectado' : 'Reconectando con el panel';
+  for (const source of sources.values()) source.querySelector('button').disabled = !connected || demoOnly;
+}
+stream.addEventListener('open', () => showServer(true));
+stream.addEventListener('error', () => showServer(false));
+stream.addEventListener('snapshot', event => {
+  const data = JSON.parse(event.data);
+  demoOnly = data.demoOnly;
+  streamVoice = data.streamVoice;
+  if (!streamVoice) $('audio-mode').value = 'browser';
+  updateAudioMode();
+  kickPort = data.kickPort;
+  $('demo-notice').hidden = !demoOnly;
+  for (const id of sites) drawSource(id, data.statuses[id]);
+  for (const message of data.history) add(message, false);
+  updateFeed();
+});
+stream.addEventListener('status', event => {
+  const info = JSON.parse(event.data);
+  drawSource(info.id, info);
+});
+stream.addEventListener('message', event => { add(JSON.parse(event.data)); updateFeed(); });
