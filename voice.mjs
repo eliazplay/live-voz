@@ -22,13 +22,14 @@ try {
     }
     if (-not $voice) { $voice = $spanish | Select-Object -First 1 }
     if ($voice) { $speech.SelectVoice($voice.VoiceInfo.Name) }
-    [Console]::Error.WriteLine($speech.Voice.Culture.Name)
+    $cultureBytes = [System.Text.Encoding]::ASCII.GetBytes($speech.Voice.Culture.Name + [char]10)
     $speech.Rate = $request.rate
     $speech.SetOutputToWaveStream($stream)
     $speech.Speak([string]$request.text)
     $speech.SetOutputToNull()
     $bytes = $stream.ToArray()
     $stdout = [Console]::OpenStandardOutput()
+    $stdout.Write($cultureBytes, 0, $cultureBytes.Length)
     $stdout.Write($bytes, 0, $bytes.Length)
     $stdout.Flush()
 } finally {
@@ -45,12 +46,8 @@ export function synthesize(text, speed, locale, signal) {
       '-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', encodedScript
     ], {
       signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]),
-      stdio: ['pipe', 'pipe', 'pipe'],
+      stdio: ['pipe', 'pipe', 'ignore'],
       windowsHide: true
-    });
-    let voiceInfo = '';
-    child.stderr.on('data', chunk => {
-      if (voiceInfo.length < 4096) voiceInfo += chunk.toString('utf8', 0, 4096 - voiceInfo.length);
     });
     let total = 0;
     const buffers = [];
@@ -69,12 +66,15 @@ export function synthesize(text, speed, locale, signal) {
         return reject(new Error('Windows no pudo generar la voz.'));
       }
       const result = Buffer.concat(buffers);
-      if (result.toString('ascii', 0, 4) !== 'RIFF' || result.toString('ascii', 8, 12) !== 'WAVE') {
+      const separator = result.indexOf(10);
+      if (separator < 0 || separator > 48) return reject(new Error('Windows devolvió un audio no válido.'));
+      const culture = result.toString('ascii', 0, separator);
+      const wav = result.subarray(separator + 1);
+      if (wav.length < 44 || wav.toString('ascii', 0, 4) !== 'RIFF' || wav.toString('ascii', 8, 12) !== 'WAVE') {
         return reject(new Error('Windows devolvió un audio no válido.'));
       }
-      const culture = voiceInfo.trim();
       const voiceLocale = /^[a-z]{2,3}(?:-[a-zA-Z0-9]{2,8})*$/.test(culture) ? culture : undefined;
-      resolve({ wav: result, voiceLocale });
+      resolve({ wav, voiceLocale });
     });
     child.stdin.end(JSON.stringify({ text, rate, locale }));
   });

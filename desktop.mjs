@@ -85,22 +85,23 @@ async function start() {
       })
     `);
     if (!ready.connected || !ready.enabled || !ready.title.startsWith('Live Voz')) throw new Error('El panel de escritorio no se conectó.');
-    const waveGenerated = await window.webContents.executeJavaScript(`
+    const voiceIssue = await window.webContents.executeJavaScript(`
       (async () => {
-        if (document.querySelector('#audio-mode').value !== 'windows') return false;
-        if (document.querySelector('#voice-locale').value !== 'es-419') return false;
-        if (!document.querySelector('#voice-locale option[value="es-ES"]')) return false;
+        if (document.querySelector('#audio-mode').value !== 'windows') return 'salida de Windows ausente';
+        if (document.querySelector('#voice-locale').value !== 'es-419') return 'preferencia latinoamericana ausente';
+        if (!document.querySelector('#voice-locale option[value="es-ES"]')) return 'opción de español de España ausente';
         const response = await fetch('/api/voice', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ text: 'Prueba de Live Voz para Windows.', speed: 1, locale: 'es-419' })
         });
-        if (!response.ok || !response.headers.get('Content-Language')) return false;
+        if (!response.ok) return 'HTTP ' + response.status + ' ' + await response.text();
+        if (!response.headers.get('Content-Language')) return 'idioma efectivo sin identificar';
         const bytes = new Uint8Array(await response.arrayBuffer());
-        return bytes.length > 44 && String.fromCharCode(...bytes.slice(8, 12)) === 'WAVE';
+        return bytes.length > 44 && String.fromCharCode(...bytes.slice(8, 12)) === 'WAVE' ? '' : 'audio WAV inválido';
       })()
     `);
-    if (!waveGenerated) throw new Error('La ventana no pudo generar la voz de Windows.');
+    if (voiceIssue) throw new Error(`La ventana no pudo generar la voz de Windows. ${voiceIssue}`);
     app.exit(0);
     return;
   }
