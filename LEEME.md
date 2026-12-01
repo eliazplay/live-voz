@@ -28,8 +28,7 @@ Si solo usas **OBS**, también puedes usar **Captura de audio de aplicación** y
 
 ### TikTok LIVE
 
-- **Con tu @usuario.** Inicia un LIVE público, selecciona **Conectar** junto a TikTok y escribe tu @usuario. La lectura usa la conexión anónima del [conector comunitario](https://github.com/zerodytrash/TikTok-Live-Connector), sujeta a sus límites de conexión. El estado **Recibiendo comentarios** aparece cuando llega el primer comentario nuevo. Si TikTok envía comentarios anteriores al conectar, se muestran con la etiqueta **Anterior** y puedes leerlos manualmente.
-- **Con TikFinity.** En Windows, abre TikFinity Desktop en la misma computadora y conéctalo al directo. En Live Voz, abre **Otras opciones de conexión** y selecciona **Conectar con TikFinity**. [Documentación de la API local](https://tikfinity.zerody.one/es/tiktok/dapi)
+Inicia un LIVE público, selecciona **Conectar** junto a TikTok y escribe tu @usuario. La lectura usa la conexión anónima del [conector comunitario](https://github.com/zerodytrash/TikTok-Live-Connector), sujeta a sus límites de conexión. El estado **Recibiendo comentarios** aparece cuando llega el primer comentario nuevo. Si TikTok envía comentarios anteriores al conectar, se muestran con la etiqueta **Anterior** y puedes leerlos manualmente.
 
 ### YouTube
 

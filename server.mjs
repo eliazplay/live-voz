@@ -2,7 +2,7 @@ import http from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { execFile } from 'node:child_process';
 import { randomUUID, verify } from 'node:crypto';
-import { ProviderError, tiktokBridge, tiktokDirect, youtube, twitch, kick } from './providers.mjs';
+import { ProviderError, tiktokDirect, youtube, twitch, kick } from './providers.mjs';
 
 import { synthesize, windowsVoiceAvailable } from './voice.mjs';
 
@@ -101,7 +101,6 @@ function connector(id, config) {
   const channel = /^[\w.-]{1,60}$/;
   switch (id) {
     case 'tiktok':
-      if (config.mode === 'bridge') return [tiktokBridge, {}];
       return [tiktokDirect, {
         channel: field(config, 'channel', 'Usuario', /^@?[\w.]{1,40}$/).replace(/^@/, '')
       }];

@@ -3,8 +3,7 @@ import { randomUUID } from 'node:crypto';
 
 const smoke = process.argv.includes('--smoke-test');
 const allowedLinks = new Set([
-  'www.twitch.tv', 'dev.twitch.tv', 'kick.com', 'console.cloud.google.com',
-  'www.eulerstream.com', 'tikfinity.com'
+  'www.twitch.tv', 'dev.twitch.tv', 'kick.com', 'console.cloud.google.com'
 ]);
 
 function openExternal(url) {

@@ -440,15 +440,6 @@ function openDialog(id) {
     linkWrapper.append(external(...spec.link));
     parent.append(linkWrapper);
   }
-  if (id === 'tiktok') {
-    const alternate = element('details', '', 'dialog-help');
-    alternate.append(element('summary', 'Otras opciones de conexión'));
-    alternate.append(element('p', 'Si ya tienes TikFinity abierto y conectado al LIVE en esta computadora, puedes usarlo como alternativa.'));
-    const bridge = control('Conectar con TikFinity', 'secondary');
-    bridge.addEventListener('click', () => void submitConnection(bridge, { mode: 'bridge' }));
-    alternate.append(bridge);
-    parent.append(alternate);
-  }
   if (id === 'kick') {
     help.textContent = `En Kick, activa Subscribe to events y apunta el webhook HTTPS al puerto local ${kickPort}, ruta /kick/webhook. La guía incluida explica cómo usar un túnel.`;
   }

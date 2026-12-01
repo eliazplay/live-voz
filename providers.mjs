@@ -27,7 +27,7 @@ export async function api(service, url, options) {
   return body;
 }
 
-function waitForSocket(url, signal, handle, onOpen = () => {}) {
+function waitForSocket(url, signal, handle) {
   return new Promise((resolve, reject) => {
     signal.throwIfAborted();
     const socket = new WebSocket(url);
@@ -41,42 +41,17 @@ function waitForSocket(url, signal, handle, onOpen = () => {}) {
     }
     function abort() { finish(signal.reason); }
     signal.addEventListener('abort', abort, { once: true });
-    socket.addEventListener('open', () => { clearTimeout(opening); onOpen(); });
+    socket.addEventListener('open', () => clearTimeout(opening));
     socket.addEventListener('error', () => finish(new Error('Error en WebSocket')));
     socket.addEventListener('close', () => finish());
     let pending = Promise.resolve();
     socket.addEventListener('message', ({ data }) => {
       pending = pending.then(() => {
         if (signal.aborted || socket.readyState !== WebSocket.OPEN) return;
-        return handle(JSON.parse(data), socket);
+        return handle(JSON.parse(data));
       }).catch(finish);
     });
   });
-}
-
-export async function tiktokBridge(config, ctx) {
-  let opened = false;
-  try {
-    await waitForSocket('ws://127.0.0.1:21213/', ctx.signal, entry => {
-      if (entry.event === 'streamEnd') {
-        ctx.state('waiting', 'Inicia otro directo y conéctalo en TikFinity.');
-        return;
-      }
-      if (entry.event !== 'chat') return;
-      const data = entry.data;
-      if (!data) return;
-      ctx.state('live', 'Recibiendo comentarios.');
-      ctx.message(data.nickname ?? data.uniqueId, data.comment, data.msgId);
-    }, () => {
-      opened = true;
-      ctx.state('waiting', 'Conectado a TikFinity. Esperando comentarios.');
-    });
-  } catch (error) {
-    if (ctx.signal.aborted) throw error;
-    if (error instanceof ProviderError) throw error;
-    throw new ProviderError(opened ? 'Se perdió la conexión con TikFinity.' : 'Abre TikFinity para Windows y conecta allí tu directo.');
-  }
-  throw new ProviderError('Se cerró la conexión con TikFinity. Vuelve a conectar.');
 }
 
 export async function tiktokDirect(config, ctx) {
@@ -128,7 +103,7 @@ export async function tiktokDirect(config, ctx) {
       if (!receivedLiveComment) {
         ctx.state('waiting', `Conectado a @${config.channel}. Esperando comentarios nuevos…`);
         waitForComment = setTimeout(() => {
-          ctx.state('waiting', 'Aún no llegan comentarios nuevos. Si aparecen en TikTok, prueba la conexión con TikFinity.');
+          ctx.state('waiting', 'Conectado, sin comentarios nuevos por ahora.');
         }, 20000);
       }
     }).catch(error => {
