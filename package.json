@@ -1,9 +1,48 @@
 {
   "name": "live-voz",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=22" },
-  "scripts": { "start": "node server.mjs" },
-  "optionalDependencies": { "tiktok-live-connector": "2.5.0" }
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "scripts": {
+    "start": "node server.mjs",
+    "desktop": "electron .",
+    "build:windows": "electron-builder --win nsis --x64 --publish never"
+  },
+  "optionalDependencies": {
+    "tiktok-live-connector": "2.5.0"
+  },
+  "description": "Lector de chat en directo con voz para OBS y TikTok LIVE Studio",
+  "author": "Live Voz",
+  "main": "desktop.mjs",
+  "build": {
+    "appId": "com.livevoz.desktop",
+    "productName": "Live Voz",
+    "files": [
+      "desktop.mjs",
+      "server.mjs",
+      "providers.mjs",
+      "voice.mjs",
+      "public/**/*"
+    ],
+    "extraResources": [
+      "LEEME.md"
+    ],
+    "win": {
+      "icon": "build/icon.ico",
+      "artifactName": "Live-Voz-Setup-${arch}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "shortcutName": "Live Voz"
+    }
+  },
+  "devDependencies": {
+    "electron": "45.5.0",
+    "electron-builder": "26.18.0"
+  }
 }

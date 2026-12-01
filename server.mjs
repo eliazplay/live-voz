@@ -10,6 +10,7 @@ const port = Number(process.env.LIVE_VOZ_PORT ?? 3000);
 const kickPort = Number(process.env.LIVE_VOZ_KICK_PORT ?? 3001);
 const host = process.env.LIVE_VOZ_HOST ?? '127.0.0.1';
 const demoOnly = process.env.LIVE_VOZ_DEMO_ONLY === '1';
+const desktopToken = process.env.LIVE_VOZ_DESKTOP_TOKEN;
 const platformIds = ['tiktok', 'youtube', 'twitch', 'kick'];
 const statuses = Object.fromEntries(platformIds.map(id => [id, { state: 'off', detail: 'Sin conexión' }]));
 const jobs = new Map();
@@ -160,8 +161,11 @@ const panel = http.createServer(async (req, res) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'no-referrer');
   res.setHeader('Content-Security-Policy', "default-src 'self'; media-src 'self' blob:; base-uri 'none'; frame-ancestors 'none'; form-action 'none'");
-  if (host === '127.0.0.1' && ![`127.0.0.1:${port}`, `localhost:${port}`].includes(req.headers.host)) {
+  if (host === '127.0.0.1' && ![`127.0.0.1:${req.socket.localPort}`, `localhost:${req.socket.localPort}`].includes(req.headers.host)) {
     return data(res, 403, { error: 'Abre la dirección local indicada en la consola.' });
+  }
+  if (desktopToken && req.headers['x-live-voz-desktop'] !== desktopToken) {
+    return data(res, 403, { error: 'Abre la ventana de Live Voz.' });
   }
   if (req.method === 'GET') {
     const asset = assets.get(req.url);
@@ -173,7 +177,7 @@ const panel = http.createServer(async (req, res) => {
       if (clients.size >= 24) return data(res, 503, { error: 'Demasiadas pestañas abiertas.' });
       res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache, no-transform', 'X-Accel-Buffering': 'no' });
       clients.add(res);
-      emit('snapshot', { statuses, history, kickPort, demoOnly, streamVoice: windowsVoiceAvailable && !demoOnly }, [res]);
+      emit('snapshot', { statuses, history, kickPort, demoOnly, desktop: Boolean(desktopToken), streamVoice: windowsVoiceAvailable && !demoOnly }, [res]);
       const heartbeat = setInterval(() => res.write(': conectado\n\n'), 15000);
       res.on('close', () => { clearInterval(heartbeat); clients.delete(res); });
       return;
@@ -210,8 +214,14 @@ const panel = http.createServer(async (req, res) => {
       return data(res, 403, { error: 'Abre la versión local para conectar tus directos.' });
     }
     try {
-      if (action[1] === 'connect') start(action[2], JSON.parse(await readBody(req)));
-      else stop(action[2]);
+      if (action[1] === 'connect') {
+        if (action[2] === 'kick' && !webhook.listening) {
+          throw new ProviderError(`El puerto ${kickPort} de Kick está ocupado. Cierra la otra app que lo usa y reinicia Live Voz.`);
+        }
+        start(action[2], JSON.parse(await readBody(req)));
+      } else {
+        stop(action[2]);
+      }
       return data(res, 202, { ok: true });
     } catch (error) {
       return data(res, 400, { error: error instanceof ProviderError ? error.message : 'Solicitud no válida.' });
@@ -247,12 +257,17 @@ const webhook = http.createServer(async (req, res) => {
   }
 });
 
-panel.listen(port, host, () => {
-  const localUrl = `http://127.0.0.1:${port}`;
-  console.log(`Live Voz: ${localUrl}`);
-  if (process.platform === 'win32' && process.argv.includes('--open')) {
-    execFile('rundll32.exe', ['url.dll,FileProtocolHandler', localUrl]);
-  }
+export const panelUrl = await new Promise((resolve, reject) => {
+  panel.once('error', reject);
+  panel.listen(port, host, () => {
+    panel.removeListener('error', reject);
+    const localUrl = `http://127.0.0.1:${panel.address().port}`;
+    console.log(`Live Voz: ${localUrl}`);
+    if (!desktopToken && process.platform === 'win32' && process.argv.includes('--open')) {
+      execFile('rundll32.exe', ['url.dll,FileProtocolHandler', localUrl]);
+    }
+    resolve(localUrl);
+  });
 });
 if (!demoOnly) {
   webhook.listen(kickPort, '127.0.0.1');

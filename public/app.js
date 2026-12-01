@@ -23,6 +23,7 @@ let clip;
 let clipUrl;
 let clipRequest;
 let streamVoice = false;
+let desktopMode = false;
 let speechStarted;
 let speechDeadline;
 let autopilot = false;
@@ -467,6 +468,11 @@ stream.addEventListener('snapshot', event => {
   const data = JSON.parse(event.data);
   demoOnly = data.demoOnly;
   streamVoice = data.streamVoice;
+  if (data.desktop && !desktopMode) {
+    desktopMode = true;
+    if (streamVoice) $('audio-mode').value = 'windows';
+    $('audio-help').textContent = 'En el mezclador de Windows, envía Live Voz a CABLE Input. En OBS o TikTok LIVE Studio, captura CABLE Output.';
+  }
   if (!streamVoice) $('audio-mode').value = 'browser';
   updateAudioMode();
   kickPort = data.kickPort;
