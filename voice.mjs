@@ -10,10 +10,19 @@ Add-Type -AssemblyName System.Speech
 $speech = New-Object System.Speech.Synthesis.SpeechSynthesizer
 $stream = New-Object System.IO.MemoryStream
 try {
-    $spanish = $speech.GetInstalledVoices() |
-        Where-Object { $_.Enabled -and $_.VoiceInfo.Culture.TwoLetterISOLanguageName -eq 'es' } |
-        Select-Object -First 1
-    if ($spanish) { $speech.SelectVoice($spanish.VoiceInfo.Name) }
+    $spanish = @($speech.GetInstalledVoices() |
+        Where-Object { $_.Enabled -and $_.VoiceInfo.Culture.TwoLetterISOLanguageName -eq 'es' })
+    if ($request.locale -eq 'es-419') {
+        $voice = $spanish | Where-Object { $_.VoiceInfo.Culture.Name -eq 'es-MX' } | Select-Object -First 1
+        if (-not $voice) {
+            $voice = $spanish | Where-Object { $_.VoiceInfo.Culture.Name -match '^es-' -and $_.VoiceInfo.Culture.Name -notmatch '^es-ES($|[-_])' } | Select-Object -First 1
+        }
+    } else {
+        $voice = $spanish | Where-Object { $_.VoiceInfo.Culture.Name -eq 'es-ES' } | Select-Object -First 1
+    }
+    if (-not $voice) { $voice = $spanish | Select-Object -First 1 }
+    if ($voice) { $speech.SelectVoice($voice.VoiceInfo.Name) }
+    [Console]::Error.WriteLine($speech.Voice.Culture.Name)
     $speech.Rate = $request.rate
     $speech.SetOutputToWaveStream($stream)
     $speech.Speak([string]$request.text)
@@ -29,15 +38,19 @@ try {
 `;
 const encodedScript = Buffer.from(script, 'utf16le').toString('base64');
 
-export function synthesize(text, speed, signal) {
+export function synthesize(text, speed, locale, signal) {
   const rate = Math.round(10 * Math.log2(speed));
   return new Promise((resolve, reject) => {
     const child = spawn('powershell.exe', [
       '-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', encodedScript
     ], {
       signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]),
-      stdio: ['pipe', 'pipe', 'ignore'],
+      stdio: ['pipe', 'pipe', 'pipe'],
       windowsHide: true
+    });
+    let voiceInfo = '';
+    child.stderr.on('data', chunk => {
+      if (voiceInfo.length < 4096) voiceInfo += chunk.toString('utf8', 0, 4096 - voiceInfo.length);
     });
     let total = 0;
     const buffers = [];
@@ -59,8 +72,10 @@ export function synthesize(text, speed, signal) {
       if (result.toString('ascii', 0, 4) !== 'RIFF' || result.toString('ascii', 8, 12) !== 'WAVE') {
         return reject(new Error('Windows devolvió un audio no válido.'));
       }
-      resolve(result);
+      const culture = voiceInfo.trim();
+      const voiceLocale = /^[a-z]{2,3}(?:-[a-zA-Z0-9]{2,8})*$/.test(culture) ? culture : undefined;
+      resolve({ wav: result, voiceLocale });
     });
-    child.stdin.end(JSON.stringify({ text, rate }));
+    child.stdin.end(JSON.stringify({ text, rate, locale }));
   });
 }

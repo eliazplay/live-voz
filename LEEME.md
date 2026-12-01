@@ -1,18 +1,18 @@
 # Live Voz
 
-Live Voz reúne los chats de TikTok LIVE, YouTube, Twitch y Kick en un panel local. Pulsa **Activar voz** para que lea los comentarios nuevos o **Leer** para escuchar un mensaje concreto. El panel tiene una cola de hasta ocho mensajes pendientes, un selector de voz, un control de velocidad y una opción para omitir el nombre del usuario. Si la cola se llena, se descarta la lectura pendiente más antigua y el comentario sigue visible en el panel.
+Live Voz reúne los chats de TikTok LIVE, YouTube, Twitch y Kick en un panel local. Presiona **Activar voz** para que lea los comentarios nuevos o **Leer** para escuchar un mensaje concreto. El panel tiene una cola de hasta ocho mensajes pendientes, un selector de voz, un control de velocidad y una opción para omitir el nombre del usuario. Si la cola se llena, se descarta la lectura pendiente más antigua y el comentario sigue visible en el panel.
 
 ## Iniciar
 
 Descarga **Live-Voz-Setup-x64.exe**, ejecútalo y abre **Live Voz** desde el menú Inicio. Windows abre una ventana propia de la app. El instalador incluye el entorno de ejecución.
 
-Pulsa **Probar voz** y **Simular chat** para probar la app antes de conectar tus directos. Si no oyes la prueba, comprueba el volumen de Live Voz en el mezclador de Windows y las voces instaladas en el sistema.
+Presiona **Probar voz** y **Simular chat** para probar la app antes de conectar tus directos. Si no oyes la prueba, comprueba el volumen de Live Voz en el mezclador de Windows y las voces instaladas en el sistema.
 
 Para ejecutar la app desde el código fuente, instala Node.js 22.12 o superior y ejecuta `npm ci` y `npm run desktop`.
 
 ## Enviar la voz a OBS y TikTok LIVE Studio en Windows
 
-En Live Voz, selecciona **Salida de voz → Audio para OBS y TikTok LIVE Studio**. Este modo genera cada lectura con las voces instaladas en Windows y la reproduce como audio de Live Voz. Si tienes una voz en español instalada, Live Voz la elige automáticamente.
+En Live Voz, selecciona **Salida de voz → Audio para OBS y TikTok LIVE Studio**. Este modo genera cada lectura con las voces instaladas en Windows y la reproduce como audio de Live Voz. En **Idioma de la voz**, elige **Español latinoamericano** o **Español de España**. Para español latinoamericano, Live Voz prefiere una voz de México y luego otras voces regionales instaladas. Si falta una voz del idioma seleccionado, usa una voz disponible y muestra su idioma. Puedes agregar voces de texto a voz desde la configuración de Windows.
 
 ### Enviar solo la voz a ambos programas
 
@@ -20,7 +20,7 @@ En Live Voz, selecciona **Salida de voz → Audio para OBS y TikTok LIVE Studio*
 2. Abre **Live Voz** y pulsa **Probar voz** para que aparezca en el mezclador. En **Configuración de Windows → Sistema → Sonido → Mezclador de volumen**, elige **CABLE Input** como salida de **Live Voz**. [Mezclador de Windows](https://support.microsoft.com/es-es/windows/hardware/audio/corregir-que-el-audio-de-la-aplicaci%C3%B3n-no-funcione-mientras-los-sonidos-del-sistema-funcionan-en-windows)
 3. En **OBS**, añade una fuente **Captura de entrada de audio** y selecciona **CABLE Output**. [Fuentes de audio de OBS](https://obsproject.com/kb/audio-sources/)
 4. En **TikTok LIVE Studio**, abre el **Mezclador de audio** y añade o selecciona **CABLE Output** como entrada de micrófono. Si tu versión permite varias entradas, conserva tu micrófono habitual en una entrada aparte. Si ofrece una sola y quieres mezclar ambas voces, configura un mezclador virtual como [Voicemeeter](https://vb-audio.com/Voicemeeter/) y selecciona su salida de mezcla como micrófono.
-5. Pulsa **Probar voz** de nuevo y comprueba que se mueve el medidor del programa en el que vas a emitir. Mantén Live Voz abierto. Para oírte por auriculares mientras usas el cable, activa la monitorización en OBS hacia tus auriculares, con el nivel bajo para empezar.
+5. Presiona **Probar voz** de nuevo y comprueba que se mueve el medidor del programa en el que vas a emitir. Mantén Live Voz abierto. Para oírte por auriculares mientras usas el cable, activa la monitorización en OBS hacia tus auriculares, con el nivel bajo para empezar.
 
 Si solo usas **OBS**, también puedes usar **Captura de audio de aplicación** y seleccionar la ventana de Live Voz. Evita capturar simultáneamente esa misma voz en la fuente de escritorio para que no se oiga dos veces. [Captura por aplicación en OBS](https://obsproject.com/kb/application-audio-capture-guide)
 
@@ -28,8 +28,8 @@ Si solo usas **OBS**, también puedes usar **Captura de audio de aplicación** y
 
 ### TikTok LIVE
 
-- **Conexión directa.** Inicia un directo público y escribe tu usuario de TikTok y una clave de [Euler Stream](https://www.eulerstream.com/). Live Voz usa un [conector comunitario](https://github.com/zerodytrash/TikTok-Live-Connector). Su funcionamiento depende de TikTok y del proveedor de la clave.
-- **Con TikFinity.** En Windows, abre TikFinity Desktop en el mismo ordenador y conéctalo al directo. En Live Voz, selecciona **Con TikFinity para Windows**. [Documentación de la API local](https://tikfinity.zerody.one/es/tiktok/dapi)
+- **Con tu @usuario.** Inicia un LIVE público, selecciona **Conectar** junto a TikTok y escribe tu @usuario. La lectura usa la conexión anónima del [conector comunitario](https://github.com/zerodytrash/TikTok-Live-Connector), sujeta a sus límites de conexión.
+- **Con TikFinity.** En Windows, abre TikFinity Desktop en la misma computadora y conéctalo al directo. En Live Voz, abre **Otras opciones de conexión** y selecciona **Conectar con TikFinity**. [Documentación de la API local](https://tikfinity.zerody.one/es/tiktok/dapi)
 
 ### YouTube
 
@@ -37,7 +37,7 @@ Activa [YouTube Data API v3](https://console.cloud.google.com/apis/library/youtu
 
 ### Twitch
 
-Registra una aplicación de tipo **Public** en [la consola de Twitch](https://dev.twitch.tv/console/apps). Puedes indicar `http://localhost` como URL de redirección al crearla. Copia el **Client ID** al panel. Deja **Canal** vacío si quieres leer tu propio chat. Pulsa **Conectar** y abre **Autorizar en Twitch**. Se solicita únicamente permiso de lectura de chat. [Autorización de Twitch](https://dev.twitch.tv/docs/authentication/getting-tokens-oauth/#device-code-grant-flow)
+Registra una aplicación de tipo **Public** en [la consola de Twitch](https://dev.twitch.tv/console/apps). Puedes indicar `http://localhost` como URL de redirección al crearla. Copia el **Client ID** al panel. Deja **Canal** vacío si quieres leer tu propio chat. Presiona **Conectar** y abre **Autorizar en Twitch**. Se solicita únicamente permiso de lectura de chat. [Autorización de Twitch](https://dev.twitch.tv/docs/authentication/getting-tokens-oauth/#device-code-grant-flow)
 
 ### Kick
 

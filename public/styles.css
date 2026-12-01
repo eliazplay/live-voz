@@ -117,3 +117,6 @@ dialog::backdrop { background: #0c0d12be; }
 }
 
 .audio-help { color: var(--muted); font-size: 12px; line-height: 1.5; margin-top: 9px; }
+
+.dialog-help summary { cursor: pointer; }
+details.dialog-help p { margin: 8px 0; }

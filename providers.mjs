@@ -86,11 +86,11 @@ export async function tiktokDirect(config, ctx) {
   ctx.signal.throwIfAborted();
   const connection = new lib.TikTokLiveConnection(config.channel, {
     processInitialData: false,
-    signApiKey: config.signer
+    enableExtendedGiftInfo: false
   });
   await new Promise((resolve, reject) => {
     let settled = false;
-    const timeout = setTimeout(() => finish(new ProviderError('TikTok tardó en responder. Comprueba el directo y la clave del conector.')), 25000);
+    const timeout = setTimeout(() => finish(new ProviderError('TikTok tardó en responder. Comprueba que el LIVE siga activo e intenta de nuevo.')), 25000);
     function finish(error) {
       if (settled) return;
       settled = true;
@@ -112,7 +112,15 @@ export async function tiktokDirect(config, ctx) {
       if (settled) return Promise.resolve(connection.disconnect()).catch(() => {});
       clearTimeout(timeout);
       ctx.state('live', `Escuchando a @${config.channel}.`);
-    }).catch(() => finish(new ProviderError('TikTok no pudo conectar. Comprueba que el canal esté en directo y que la clave de Euler Stream sea válida.')));
+    }).catch(error => {
+      if (error instanceof lib.UserOfflineError) {
+        finish(new ProviderError(`@${config.channel} no está transmitiendo en TikTok.`));
+      } else if (error instanceof lib.SignatureRateLimitError || error?.response?.status === 429) {
+        finish(new ProviderError('Se alcanzó el límite de conexiones anónimas. Espera un momento e intenta de nuevo.'));
+      } else {
+        finish(new ProviderError('No se pudo conectar. Confirma el @usuario y que su LIVE sea público y esté activo.'));
+      }
+    });
   });
 }
 

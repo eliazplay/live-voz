@@ -101,8 +101,7 @@ function connector(id, config) {
     case 'tiktok':
       if (config.mode === 'bridge') return [tiktokBridge, {}];
       return [tiktokDirect, {
-        channel: field(config, 'channel', 'Usuario', /^@?[\w.]{1,40}$/).replace(/^@/, ''),
-        signer: field(config, 'signer', 'Clave de Euler Stream', token)
+        channel: field(config, 'channel', 'Usuario', /^@?[\w.]{1,40}$/).replace(/^@/, '')
       }];
     case 'youtube': {
       const video = youtubeId(field(config, 'video', 'Enlace del directo', /^.{1,800}$/)) ?? '';
@@ -192,13 +191,14 @@ const panel = http.createServer(async (req, res) => {
     res.once('close', () => abort.abort());
     activeSyntheses++;
     try {
-      const { text, speed } = JSON.parse(await readBody(req, 5000)) ?? {};
-      if (typeof text !== 'string' || !text.trim() || text.length > 500 || !Number.isFinite(speed) || speed < 0.7 || speed > 1.5) {
+      const { text, speed, locale = 'es-419' } = JSON.parse(await readBody(req, 5000)) ?? {};
+      if (typeof text !== 'string' || !text.trim() || text.length > 500 || !Number.isFinite(speed) || speed < 0.7 || speed > 1.5 || !['es-419', 'es-ES'].includes(locale)) {
         return data(res, 400, { error: 'Solicitud de voz no válida.' });
       }
-      const wav = await synthesize(text, speed, abort.signal);
+      const { wav, voiceLocale } = await synthesize(text, speed, locale, abort.signal);
       res.writeHead(200, {
-        'Content-Type': 'audio/wav', 'Content-Length': wav.length, 'Cache-Control': 'no-store'
+        'Content-Type': 'audio/wav', 'Content-Length': wav.length, 'Cache-Control': 'no-store',
+        ...(voiceLocale ? { 'Content-Language': voiceLocale } : {})
       });
       return res.end(wav);
     } catch {

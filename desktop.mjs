@@ -88,12 +88,14 @@ async function start() {
     const waveGenerated = await window.webContents.executeJavaScript(`
       (async () => {
         if (document.querySelector('#audio-mode').value !== 'windows') return false;
+        if (document.querySelector('#voice-locale').value !== 'es-419') return false;
+        if (!document.querySelector('#voice-locale option[value="es-ES"]')) return false;
         const response = await fetch('/api/voice', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ text: 'Prueba de Live Voz para Windows.', speed: 1 })
+          body: JSON.stringify({ text: 'Prueba de Live Voz para Windows.', speed: 1, locale: 'es-419' })
         });
-        if (!response.ok) return false;
+        if (!response.ok || !response.headers.get('Content-Language')) return false;
         const bytes = new Uint8Array(await response.arrayBuffer());
         return bytes.length > 44 && String.fromCharCode(...bytes.slice(8, 12)) === 'WAVE';
       })()

@@ -107,7 +107,7 @@ function completeReading(error) {
   speakNext();
 }
 
-async function playStreamVoice(text, speed) {
+async function playStreamVoice(text, speed, locale) {
   const request = new AbortController();
   clipRequest = request;
   const isCurrent = () => clipRequest === request;
@@ -118,7 +118,7 @@ async function playStreamVoice(text, speed) {
     const response = await fetch('/api/voice', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ text, speed }),
+      body: JSON.stringify({ text, speed, locale }),
       signal: request.signal
     });
     if (!response.ok) {
@@ -127,6 +127,7 @@ async function playStreamVoice(text, speed) {
     }
     const audio = await response.blob();
     if (!isCurrent()) return;
+    showVoiceLocale(locale, response.headers.get('Content-Language'));
     clipUrl = URL.createObjectURL(audio);
     clip = new Audio(clipUrl);
     clip.addEventListener('ended', () => { if (isCurrent()) completeReading(); }, { once: true });
@@ -136,8 +137,23 @@ async function playStreamVoice(text, speed) {
     await clip.play();
   } catch (error) {
     if (isCurrent()) {
-      completeReading(error.name === 'NotAllowedError' ? 'Pulsa Probar voz para permitir el audio en esta pestaña.' : error.message);
+      completeReading(error.name === 'NotAllowedError' ? 'Presiona Probar voz para permitir el audio en esta pestaña.' : error.message);
     }
+  }
+}
+
+function matchesLocale(language, locale) {
+  const languageTag = language.toLowerCase();
+  return locale === 'es-419'
+    ? languageTag.startsWith('es-') && !languageTag.startsWith('es-es')
+    : languageTag === locale.toLowerCase();
+}
+
+function showVoiceLocale(locale, actual) {
+  const note = $('voice-locale-note');
+  note.hidden = !actual || matchesLocale(actual, locale);
+  if (!note.hidden) {
+    note.textContent = `No hay una voz disponible para el idioma seleccionado. Se usó ${actual}. Puedes instalar otra voz en Windows.`;
   }
 }
 
@@ -147,18 +163,24 @@ function speakNext() {
   const author = current.test || !$('read-author').checked ? '' : `${current.author.slice(0, 60)} dice: `;
   const text = author + current.text.slice(0, 420);
   const speed = Number($('rate').value);
+  const locale = $('voice-locale').value;
   if (useAudioPlayer()) {
-    void playStreamVoice(text, speed);
+    void playStreamVoice(text, speed, locale);
     updateSpeechStatus();
     return;
   }
   const line = new SpeechSynthesisUtterance(text);
   line.rate = speed;
-  const selected = speaking.getVoices().find(voice => voice.voiceURI === $('voice').value);
-  const localSpanish = speaking.getVoices().find(voice => voice.localService && voice.lang.toLowerCase().startsWith('es'));
-  const voice = selected ?? localSpanish;
+  const voices = speaking.getVoices().filter(voice => voice.localService);
+  const selected = voices.find(voice => voice.voiceURI === $('voice').value);
+  const preferred = locale === 'es-419' ? 'es-mx' : 'es-es';
+  const voice = selected
+    ?? voices.find(voice => voice.lang.toLowerCase() === preferred)
+    ?? voices.find(voice => matchesLocale(voice.lang, locale))
+    ?? voices.find(voice => /^es(?:-|$)/i.test(voice.lang));
   if (voice) line.voice = voice;
-  line.lang = voice?.lang ?? 'es-ES';
+  showVoiceLocale(locale, selected ? undefined : voice?.lang);
+  line.lang = voice?.lang ?? preferred;
   utterance = line;
   function finished(event) {
     if (utterance !== line) return;
@@ -168,7 +190,7 @@ function speakNext() {
   line.onend = finished;
   line.onerror = finished;
   speechStarted = setTimeout(() => {
-    voiceError = 'La voz no arrancó. Pulsa Probar voz o elige otra voz.';
+    voiceError = 'La voz no arrancó. Presiona Probar voz o elige otra voz.';
     queue.length = 0;
     cancelCurrent();
     updateSpeechStatus();
@@ -196,7 +218,7 @@ function syncVoices() {
   if (!speaking) return;
   const select = $('voice');
   const previous = select.value;
-  select.replaceChildren(new Option('Español · voz del sistema', ''));
+  select.replaceChildren(new Option('Automática · voz del sistema', ''));
   const voices = speaking.getVoices().filter(voice => voice.localService);
   for (const voice of voices) select.add(new Option(`${voice.name} (${voice.lang})`, voice.voiceURI));
   if (voices.some(voice => voice.voiceURI === previous)) select.value = previous;
@@ -230,17 +252,21 @@ function updateAudioMode() {
   $('voice-label').hidden = routed;
   $('voice').hidden = routed;
   $('audio-mode').options[1].disabled = !streamVoice;
-  for (const id of ['toggle-voice', 'test-voice', 'rate', 'read-author']) $(id).disabled = !canSpeak();
+  for (const id of ['toggle-voice', 'test-voice', 'rate', 'read-author', 'voice-locale']) $(id).disabled = !canSpeak();
   $('voice').disabled = !speaking || routed;
   for (const read of $('messages').querySelectorAll('button')) read.disabled = !canSpeak();
   updateSpeechStatus();
 }
-$('audio-mode').addEventListener('change', () => {
-  queue.length = 0;
-  voiceError = '';
-  cancelCurrent();
-  updateAudioMode();
-});
+for (const control of ['audio-mode', 'voice-locale']) {
+  $(control).addEventListener('change', () => {
+    queue.length = 0;
+    voiceError = '';
+    $('voice-locale-note').hidden = true;
+    if (control === 'voice-locale') $('voice').value = '';
+    cancelCurrent();
+    updateAudioMode();
+  });
+}
 updateAudioMode();
 
 const timeFormat = new Intl.DateTimeFormat('es', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
@@ -320,13 +346,8 @@ $('demo').addEventListener('click', () => {
 
 const specs = {
   tiktok: {
-    fields: [
-      ['mode', 'Conexión', 'select', '', [['direct', 'Directa · conector comunitario'], ['bridge', 'Con TikFinity para Windows']]],
-      ['channel', 'Usuario de TikTok', 'text', '@usuario'],
-      ['signer', 'Clave de Euler Stream', 'password', 'Clave del servicio de conexión']
-    ],
-    link: ['Obtener clave de Euler Stream', 'https://www.eulerstream.com/'],
-    help: 'Inicia un directo público. La conexión directa usa un conector comunitario y requiere una clave de Euler Stream.'
+    fields: [['channel', 'Usuario de TikTok', 'text', '@usuario']],
+    help: 'Escribe tu @usuario cuando tu LIVE público esté activo.'
   },
   youtube: {
     fields: [['video', 'Enlace del directo', 'text', 'https://www.youtube.com/live/…'], ['key', 'Clave de la API', 'password', 'YouTube Data API v3']],
@@ -395,7 +416,6 @@ function openDialog(id) {
   const spec = specs[id];
   const parent = $('connection-fields');
   parent.replaceChildren();
-  const fields = new Map();
   for (const [name, title, type, placeholder, options] of spec.fields) {
     const label = element('label', title, 'dialog-field');
     const input = element(type === 'select' ? 'select' : 'input');
@@ -409,29 +429,24 @@ function openDialog(id) {
       input.autocomplete = 'off';
       input.spellcheck = false;
     }
-    fields.set(name, { input, label });
     label.append(input);
     parent.append(label);
   }
   const help = element('p', spec.help, 'dialog-help');
-  const link = external(...spec.link);
-  const linkWrapper = element('p', '', 'dialog-help');
-  linkWrapper.append(link);
-  parent.append(help, linkWrapper);
+  parent.append(help);
+  if (spec.link) {
+    const linkWrapper = element('p', '', 'dialog-help');
+    linkWrapper.append(external(...spec.link));
+    parent.append(linkWrapper);
+  }
   if (id === 'tiktok') {
-    function switchMode() {
-      const bridge = fields.get('mode').input.value === 'bridge';
-      for (const key of ['channel', 'signer']) {
-        const { label, input } = fields.get(key);
-        input.disabled = bridge;
-        label.hidden = bridge;
-      }
-      help.textContent = bridge ? 'Abre TikFinity para Windows en este ordenador y conéctalo a tu directo.' : spec.help;
-      link.textContent = bridge ? 'Abrir TikFinity' : spec.link[0];
-      link.href = bridge ? 'https://tikfinity.com/es/' : spec.link[1];
-    }
-    fields.get('mode').input.addEventListener('change', switchMode);
-    switchMode();
+    const alternate = element('details', '', 'dialog-help');
+    alternate.append(element('summary', 'Otras opciones de conexión'));
+    alternate.append(element('p', 'Si ya tienes TikFinity abierto y conectado al LIVE en esta computadora, puedes usarlo como alternativa.'));
+    const bridge = control('Conectar con TikFinity', 'secondary');
+    bridge.addEventListener('click', () => void submitConnection(bridge, { mode: 'bridge' }));
+    alternate.append(bridge);
+    parent.append(alternate);
   }
   if (id === 'kick') {
     help.textContent = `En Kick, activa Subscribe to events y apunta el webhook HTTPS al puerto local ${kickPort}, ruta /kick/webhook. La guía incluida explica cómo usar un túnel.`;
@@ -439,20 +454,22 @@ function openDialog(id) {
   $('connection').showModal();
 }
 $('close').addEventListener('click', () => $('connection').close());
-$('connection-form').addEventListener('submit', async event => {
-  event.preventDefault();
-  const button = event.submitter;
+async function submitConnection(button, config) {
   const version = dialogVersion;
   const dialog = $('connection');
   button.disabled = true;
   try {
-    await api('connect', activeDialog, Object.fromEntries(new FormData(event.currentTarget)));
+    await api('connect', activeDialog, config);
     if (version === dialogVersion && dialog.open) dialog.close();
   } catch (error) {
     if (version === dialogVersion && dialog.open) $('form-error').textContent = error.message || 'No se pudo conectar.';
   } finally {
     button.disabled = false;
   }
+}
+$('connection-form').addEventListener('submit', event => {
+  event.preventDefault();
+  void submitConnection(event.submitter, Object.fromEntries(new FormData(event.currentTarget)));
 });
 
 const stream = new EventSource('/events');
