@@ -46,10 +46,10 @@ function status(id, state, detail, authorize) {
   emit('status', { id, ...statuses[id] });
 }
 
-function addMessage(platform, author, text, providerId, sentAt) {
-  if (typeof text !== 'string' || !text.trim()) return;
+function addMessage(platform, author, text, providerId, sentAt, { historical = false } = {}) {
+  if (typeof text !== 'string' || !text.trim()) return false;
   const id = `${platform}:${providerId ?? randomUUID()}`;
-  if (seen.has(id)) return;
+  if (seen.has(id)) return false;
   seen.add(id);
   if (seen.size > 2000) seen.delete(seen.values().next().value);
   const parsedDate = sentAt ? new Date(sentAt).getTime() : NaN;
@@ -57,11 +57,13 @@ function addMessage(platform, author, text, providerId, sentAt) {
     id, platform,
     author: String(author || 'Anónimo').slice(0, 100),
     text: text.trim().slice(0, 1500),
-    time: Number.isFinite(parsedDate) ? parsedDate : Date.now()
+    time: Number.isFinite(parsedDate) ? parsedDate : Date.now(),
+    ...(historical ? { historical: true } : {})
   };
   history.push(message);
   if (history.length > 200) history.shift();
   emit('message', message);
+  return true;
 }
 
 async function readBody(req, max = 16384) {
@@ -138,7 +140,7 @@ function start(id, rawConfig) {
   const context = {
     signal: job.signal,
     state: (...params) => { if (current()) status(id, ...params); },
-    message: (...params) => { if (current()) addMessage(id, ...params); }
+    message: (...params) => current() && addMessage(id, ...params)
   };
   status(id, 'waiting', 'Conectando…');
   connect(config, context).then(result => {

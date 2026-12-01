@@ -85,16 +85,20 @@ export async function tiktokDirect(config, ctx) {
   });
   ctx.signal.throwIfAborted();
   const connection = new lib.TikTokLiveConnection(config.channel, {
-    processInitialData: false,
+    processInitialData: true,
     enableExtendedGiftInfo: false
   });
   await new Promise((resolve, reject) => {
     let settled = false;
+    let connected = false;
+    let receivedLiveComment = false;
+    let waitForComment;
     const timeout = setTimeout(() => finish(new ProviderError('TikTok tardó en responder. Comprueba que el LIVE siga activo e intenta de nuevo.')), 25000);
     function finish(error) {
       if (settled) return;
       settled = true;
       clearTimeout(timeout);
+      clearTimeout(waitForComment);
       ctx.signal.removeEventListener('abort', onAbort);
       Promise.resolve().then(() => connection.disconnect()).catch(() => {});
       if (error) reject(error);
@@ -102,8 +106,17 @@ export async function tiktokDirect(config, ctx) {
     }
     function onAbort() { finish(ctx.signal.reason); }
     ctx.signal.addEventListener('abort', onAbort, { once: true });
+    connection.once(lib.ControlEvent.WEBSOCKET_CONNECTED, () => { connected = true; });
     connection.on(lib.WebcastEvent.CHAT, data => {
-      ctx.message(data.user?.nickname ?? data.nickname ?? data.user?.uniqueId ?? data.uniqueId, data.comment, data.common?.msgId ?? data.msgId);
+      const author = data.user?.nickname || data.nickname || data.user?.uniqueId || data.uniqueId;
+      const upstreamId = [data.common?.msgId, data.msgId]
+        .find(value => value != null && !['', '0'].includes(String(value)));
+      const accepted = ctx.message(author, data.comment, upstreamId, undefined, { historical: !connected });
+      if (accepted && connected && !receivedLiveComment) {
+        receivedLiveComment = true;
+        clearTimeout(waitForComment);
+        ctx.state('live', `Recibiendo comentarios de @${config.channel}.`);
+      }
     });
     connection.on(lib.WebcastEvent.STREAM_END, () => finish(new ProviderError('El directo de TikTok terminó.')));
     connection.on(lib.ControlEvent.DISCONNECTED, () => finish(new ProviderError('TikTok se desconectó. Vuelve a conectar.')));
@@ -111,7 +124,13 @@ export async function tiktokDirect(config, ctx) {
     connection.connect().then(() => {
       if (settled) return Promise.resolve(connection.disconnect()).catch(() => {});
       clearTimeout(timeout);
-      ctx.state('live', `Escuchando a @${config.channel}.`);
+      connected = true;
+      if (!receivedLiveComment) {
+        ctx.state('waiting', `Conectado a @${config.channel}. Esperando comentarios nuevos…`);
+        waitForComment = setTimeout(() => {
+          ctx.state('waiting', 'Aún no llegan comentarios nuevos. Si aparecen en TikTok, prueba la conexión con TikFinity.');
+        }, 20000);
+      }
     }).catch(error => {
       if (error instanceof lib.UserOfflineError) {
         finish(new ProviderError(`@${config.channel} no está transmitiendo en TikTok.`));

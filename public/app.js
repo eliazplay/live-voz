@@ -281,6 +281,7 @@ function messageNode(message) {
   time.dateTime = new Date(message.time).toISOString();
   header.append(badge, element('strong', message.author), time);
   if (message.demo) header.append(element('span', 'Prueba', 'sample'));
+  if (message.historical) header.append(element('span', 'Anterior', 'sample'));
   body.append(header, element('p', message.text));
   const read = control('Leer', 'quiet');
   read.disabled = !canSpeak();
@@ -314,7 +315,7 @@ function add(message, aloud = true) {
   if (!platforms[message.platform] || oldMessages.has(message.id)) return;
   oldMessages.set(message.id, message);
   if (oldMessages.size > 200) oldMessages.delete(oldMessages.keys().next().value);
-  if (autopilot && aloud) enqueue(message);
+  if (autopilot && aloud && !message.historical) enqueue(message);
 }
 
 for (const id of ['', ...sites]) {
